@@ -1,0 +1,12 @@
+[package]
+name = "wslagent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde_json = "1.0.154"
+wslagent-core = { version = "0.1.0", path = "../core" }

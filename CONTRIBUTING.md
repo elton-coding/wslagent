@@ -22,11 +22,27 @@ Agent 的安装方式变化很快，配方是最需要社区维护的部分。
    ```
 
 4. 更新 `verified_at` 为验证当天的日期。
-5. 不确定的内容用 `# TODO:` 注释说明，不要猜。
+5. 不确定的内容用 `# TODO:` 注释说明，不要猜。注意：YAML 里以 `TODO:` 开头的字符串要加引号，否则会被解析成键值对。
+6. 运行 `cargo run -p wslagent -- validate` 校验格式（CI 也会执行）。
 
 ## 代码贡献
 
-核心引擎（Rust）和图形界面（Tauri）正在搭建中，设计见 [docs/design.md](docs/design.md)。开工前请先开一个 issue 讨论，避免重复劳动。
+设计见 [docs/design.md](docs/design.md)。较大的改动请先开 issue 讨论，避免重复劳动。
+
+代码结构：
+
+| 目录 | 内容 |
+|---|---|
+| `crates/core` | 核心引擎：配方加载与校验（`recipe`）、`wsl.exe` 封装（`wsl`）、环境体检（`preflight`） |
+| `crates/cli` | 命令行 `wslagent` |
+
+本地开发需要 Rust stable 和 Visual Studio 生成工具（MSVC）。提交前请确保以下命令都通过：
+
+```powershell
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
 
 ## 提交规范
 

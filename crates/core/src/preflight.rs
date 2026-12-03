@@ -1,0 +1,389 @@
+//! Environment checks behind `wslagent doctor`.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Pass,
+    Warn,
+    Fail,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Check {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub status: Status,
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Check {
+    fn new(
+        id: &'static str,
+        title: &'static str,
+        status: Status,
+        detail: impl Into<String>,
+    ) -> Self {
+        Check {
+            id,
+            title,
+            status,
+            detail: detail.into(),
+            fix: None,
+        }
+    }
+
+    fn fix(mut self, fix: impl Into<String>) -> Self {
+        self.fix = Some(fix.into());
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub checks: Vec<Check>,
+}
+
+impl Report {
+    pub fn count(&self, status: Status) -> usize {
+        self.checks.iter().filter(|c| c.status == status).count()
+    }
+
+    pub fn ok(&self) -> bool {
+        self.count(Status::Fail) == 0
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Hosts to probe on port 443. Empty skips the network check.
+    pub network_hosts: Vec<String>,
+}
+
+/// Minimum Windows build with WSL2 support (Windows 10 2004).
+pub const MIN_BUILD: u32 = 19041;
+#[cfg(windows)]
+const GIB: u64 = 1024 * 1024 * 1024;
+
+pub fn run(opts: &Options) -> Report {
+    let mut checks = platform_checks();
+    if !opts.network_hosts.is_empty() {
+        checks.push(check_network(&opts.network_hosts));
+    }
+    Report { checks }
+}
+
+#[cfg(not(windows))]
+fn platform_checks() -> Vec<Check> {
+    vec![Check::new(
+        "os",
+        "操作系统",
+        Status::Fail,
+        "WSLAgent 只能在 Windows 上运行",
+    )]
+}
+
+#[cfg(windows)]
+fn platform_checks() -> Vec<Check> {
+    let mut checks = vec![check_os(), check_arch(), check_virtualization()];
+    checks.push(check_vm_platform());
+    let wsl_version = crate::wsl::version();
+    checks.push(check_wsl(wsl_version.as_ref()));
+    if wsl_version.is_some() {
+        checks.push(check_distros());
+    }
+    checks.push(check_memory());
+    checks.push(check_disk());
+    checks
+}
+
+#[cfg(windows)]
+fn check_os() -> Check {
+    use crate::sys;
+    let Some(os) = sys::os_info() else {
+        return Check::new("os", "操作系统", Status::Warn, "无法读取系统版本");
+    };
+    let build = match os.ubr {
+        Some(ubr) => format!("{}.{ubr}", os.build),
+        None => os.build.to_string(),
+    };
+    let name = match &os.display_version {
+        Some(v) => format!("{} {v}（build {build}）", os.product),
+        None => format!("{}（build {build}）", os.product),
+    };
+    if os.build >= MIN_BUILD {
+        Check::new("os", "操作系统", Status::Pass, name)
+    } else {
+        Check::new(
+            "os",
+            "操作系统",
+            Status::Fail,
+            format!("{name}，低于 WSL2 要求的 build {MIN_BUILD}"),
+        )
+        .fix("通过 Windows 更新升级到 Windows 10 2004 或更高版本，或升级到 Windows 11")
+    }
+}
+
+#[cfg(windows)]
+fn check_arch() -> Check {
+    match std::env::consts::ARCH {
+        "x86_64" | "aarch64" => {
+            Check::new("arch", "CPU 架构", Status::Pass, std::env::consts::ARCH)
+        }
+        other => Check::new(
+            "arch",
+            "CPU 架构",
+            Status::Fail,
+            format!("{other} 不支持 WSL2"),
+        ),
+    }
+}
+
+#[cfg(windows)]
+fn check_virtualization() -> Check {
+    use crate::sys;
+    let in_vm = sys::system_model().and_then(|(vendor, model)| {
+        let text = format!("{vendor} {model}");
+        let markers = [
+            "VMware",
+            "VirtualBox",
+            "QEMU",
+            "KVM",
+            "Parallels",
+            "Xen",
+            "Virtual Machine",
+        ];
+        markers.iter().any(|m| text.contains(m)).then_some(text)
+    });
+    if sys::hypervisor_present() {
+        let detail = match &in_vm {
+            Some(model) => format!("已启用（当前 Windows 运行在虚拟机中：{model}）"),
+            None => "已启用，虚拟机监控程序正在运行".to_owned(),
+        };
+        return Check::new("virtualization", "CPU 虚拟化", Status::Pass, detail);
+    }
+    if sys::virtualization_firmware_enabled() {
+        return Check::new(
+            "virtualization",
+            "CPU 虚拟化",
+            Status::Pass,
+            "BIOS/UEFI 中已开启",
+        );
+    }
+    match in_vm {
+        Some(model) => Check::new(
+            "virtualization",
+            "CPU 虚拟化",
+            Status::Fail,
+            format!("当前 Windows 运行在虚拟机中（{model}），且未开启嵌套虚拟化"),
+        )
+        .fix("在宿主机上为这台虚拟机开启嵌套虚拟化（Nested Virtualization）"),
+        None => Check::new("virtualization", "CPU 虚拟化", Status::Fail, "BIOS/UEFI 中未开启")
+            .fix("重启进入 BIOS/UEFI 设置，开启 Intel VT-x（Intel Virtualization Technology）或 AMD-V（SVM Mode）"),
+    }
+}
+
+#[cfg(windows)]
+fn check_vm_platform() -> Check {
+    const VMP: &str = "VirtualMachinePlatform";
+    let enable = "以管理员身份运行 `wsl --install --no-distribution`，完成后重启电脑";
+    match crate::sys::optional_features(&[VMP]) {
+        Some(states) => match states.iter().find(|(n, _)| n == VMP).map(|(_, s)| *s) {
+            Some(1) => Check::new("vm_platform", "虚拟机平台", Status::Pass, "已启用"),
+            Some(_) => Check::new(
+                "vm_platform",
+                "虚拟机平台",
+                Status::Fail,
+                "Windows 功能“虚拟机平台”未启用",
+            )
+            .fix(enable),
+            None => Check::new(
+                "vm_platform",
+                "虚拟机平台",
+                Status::Warn,
+                "未查询到该 Windows 功能",
+            ),
+        },
+        None => Check::new(
+            "vm_platform",
+            "虚拟机平台",
+            Status::Warn,
+            "无法查询 Windows 功能状态",
+        ),
+    }
+}
+
+#[cfg(windows)]
+fn check_wsl(version: Option<&crate::wsl::WslVersion>) -> Check {
+    match version {
+        Some(v) => {
+            let detail = match &v.kernel {
+                Some(k) => format!("WSL {}，内核 {k}", v.wsl),
+                None => format!("WSL {}", v.wsl),
+            };
+            if v.major().unwrap_or(0) >= 2 {
+                Check::new("wsl", "WSL", Status::Pass, detail)
+            } else {
+                Check::new("wsl", "WSL", Status::Warn, format!("{detail}，版本较旧"))
+                    .fix("运行 `wsl --update` 更新 WSL")
+            }
+        }
+        None => Check::new(
+            "wsl",
+            "WSL",
+            Status::Fail,
+            "未安装，或是不支持 `wsl --version` 的旧版本",
+        )
+        .fix(
+            "以管理员身份运行 `wsl --install --no-distribution`；已安装旧版本的运行 `wsl --update`",
+        ),
+    }
+}
+
+#[cfg(windows)]
+fn check_distros() -> Check {
+    let distros = crate::wsl::list();
+    if distros.is_empty() {
+        return Check::new(
+            "distros",
+            "已装发行版",
+            Status::Info,
+            "还没有安装任何发行版",
+        );
+    }
+    let names: Vec<String> = distros
+        .iter()
+        .map(|d| {
+            let mark = if d.is_default { "*" } else { "" };
+            format!("{mark}{}（WSL{}）", d.name, d.version)
+        })
+        .collect();
+    let managed = distros.iter().filter(|d| d.is_managed()).count();
+    Check::new(
+        "distros",
+        "已装发行版",
+        Status::Info,
+        format!(
+            "{} 个，其中 WSLAgent 管理 {managed} 个：{}",
+            distros.len(),
+            names.join("、")
+        ),
+    )
+}
+
+#[cfg(windows)]
+fn check_memory() -> Check {
+    match crate::sys::total_memory_bytes() {
+        Some(bytes) => {
+            let gib = bytes as f64 / GIB as f64;
+            let detail = format!("{gib:.1} GB");
+            if gib < 3.5 {
+                Check::new(
+                    "memory",
+                    "内存",
+                    Status::Fail,
+                    format!("{detail}，不足以运行 WSL2 和 Agent"),
+                )
+            } else if gib < 7.5 {
+                Check::new(
+                    "memory",
+                    "内存",
+                    Status::Warn,
+                    format!("{detail}，建议 8 GB 以上"),
+                )
+            } else {
+                Check::new("memory", "内存", Status::Pass, detail)
+            }
+        }
+        None => Check::new("memory", "内存", Status::Warn, "无法读取内存大小"),
+    }
+}
+
+#[cfg(windows)]
+fn check_disk() -> Check {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "C:\\".into());
+    let drive: std::path::PathBuf = base.components().take(2).collect();
+    let label = drive.display().to_string();
+    match crate::sys::free_disk_bytes(&drive) {
+        Some(bytes) => {
+            let gib = bytes / GIB;
+            let detail = format!("{label} 可用 {gib} GB");
+            if gib < 5 {
+                Check::new("disk", "磁盘空间", Status::Fail, detail)
+                    .fix("清理磁盘，或在安装时选择其他磁盘")
+            } else if gib < 20 {
+                Check::new(
+                    "disk",
+                    "磁盘空间",
+                    Status::Warn,
+                    format!("{detail}，每个 Agent 环境建议预留 5 GB 以上"),
+                )
+            } else {
+                Check::new("disk", "磁盘空间", Status::Pass, detail)
+            }
+        }
+        None => Check::new(
+            "disk",
+            "磁盘空间",
+            Status::Warn,
+            format!("无法读取 {label} 的可用空间"),
+        ),
+    }
+}
+
+/// Probe each host with a direct TCP connection on port 443.
+fn check_network(hosts: &[String]) -> Check {
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::Duration;
+
+    let handles: Vec<_> = hosts
+        .iter()
+        .cloned()
+        .map(|host| {
+            std::thread::spawn(move || {
+                let reachable = (host.as_str(), 443)
+                    .to_socket_addrs()
+                    .ok()
+                    .and_then(|mut addrs| addrs.next())
+                    .is_some_and(|addr| {
+                        TcpStream::connect_timeout(&addr, Duration::from_secs(4)).is_ok()
+                    });
+                (host, reachable)
+            })
+        })
+        .collect();
+    let failed: Vec<String> = handles
+        .into_iter()
+        .filter_map(|h| h.join().ok())
+        .filter(|(_, ok)| !ok)
+        .map(|(host, _)| host)
+        .collect();
+
+    if failed.is_empty() {
+        Check::new(
+            "network",
+            "网络连通",
+            Status::Pass,
+            format!("{} 个下载地址均可直连", hosts.len()),
+        )
+    } else {
+        Check::new(
+            "network",
+            "网络连通",
+            Status::Warn,
+            format!(
+                "{}/{} 个地址无法直连：{}",
+                failed.len(),
+                hosts.len(),
+                failed.join("、")
+            ),
+        )
+        .fix("检查网络或代理设置；使用代理的话，安装时需要让 WSL 也走代理")
+    }
+}

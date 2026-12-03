@@ -13,7 +13,7 @@ summary:
 notes:
   - 旧版 Cursor CLI 用户可运行 `cursor-agent update --channel grok` 迁移。
   - 社区反馈 Grok CLI 与旧 Cursor CLI 都会在 ~/.local/bin 安装名为 agent 的命令，可能冲突；建议直接使用 grok / cursor-agent。
-  - TODO: 不同来源的安装地址不一致（x.ai/cli/unified/install.sh 与 x.ai/cli/install.sh），发布前需再次核对官网。
+  - "TODO: 不同来源的安装地址不一致（x.ai/cli/unified/install.sh 与 x.ai/cli/install.sh），发布前需再次核对官网。"
 
 requires:
   packages: {}

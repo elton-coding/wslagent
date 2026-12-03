@@ -94,6 +94,18 @@ flowchart LR
     G --> H[从 Windows Terminal、<br/>快捷方式或 VS Code 启动]
 ```
 
+## 现在就能试
+
+命令行的体检和 Agent 目录已经可用。需要先安装 [Rust](https://rustup.rs)，然后从源码运行：
+
+```powershell
+git clone https://github.com/elton-coding/wslagent.git
+cd wslagent
+cargo run -p wslagent -- doctor            # 环境体检；加 --network 检测各 Agent 下载地址能否直连
+cargo run -p wslagent -- list              # 列出可安装的 Agent
+cargo run -p wslagent -- show claude-code  # 查看某个 Agent 的安装步骤
+```
+
 ## 快速开始（规划中）
 
 **图形界面**：从 [Releases](../../releases) 下载安装包，打开后按向导操作。

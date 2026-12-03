@@ -1,0 +1,275 @@
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use wslagent_core::preflight::{self, Status};
+use wslagent_core::recipe::{self, Recipe};
+
+#[derive(Parser)]
+#[command(
+    name = "wslagent",
+    version,
+    about = "在 Windows 上一键搭建 WSL2 环境，安装并管理 Linux 版 AI Agent"
+)]
+struct Cli {
+    /// 配方目录（默认依次查找 $WSLAGENT_RECIPES、程序所在目录和当前目录下的 recipes/）
+    #[arg(long, global = true, value_name = "DIR")]
+    recipes: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// 体检：检查本机是否满足运行 WSL2 和 Agent 的条件
+    Doctor {
+        /// 同时检测各 Agent 下载地址能否直连
+        #[arg(long)]
+        network: bool,
+        /// 以 JSON 输出
+        #[arg(long)]
+        json: bool,
+    },
+    /// 列出可安装的 Agent
+    List {
+        /// 包括已淘汰的 Agent
+        #[arg(long)]
+        all: bool,
+        /// 以 JSON 输出
+        #[arg(long)]
+        json: bool,
+    },
+    /// 查看某个 Agent 的详细信息和安装步骤
+    Show {
+        /// Agent 的 id，例如 claude-code
+        id: String,
+    },
+    /// 校验配方文件（供配方贡献者和 CI 使用）
+    Validate,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("错误：{e:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    let recipes_dir = || -> Result<PathBuf> {
+        recipe::find_recipes_dir(cli.recipes.as_deref())
+            .context("找不到配方目录 recipes/，可用 --recipes 指定")
+    };
+    match &cli.command {
+        Command::Doctor { network, json } => {
+            let hosts = if *network {
+                network_hosts(&recipes_dir()?)?
+            } else {
+                Vec::new()
+            };
+            doctor(hosts, *json)
+        }
+        Command::List { all, json } => list(&recipes_dir()?, *all, *json),
+        Command::Show { id } => show(&recipes_dir()?, id),
+        Command::Validate => validate(&recipes_dir()?),
+    }
+}
+
+fn network_hosts(dir: &Path) -> Result<Vec<String>> {
+    let mut hosts: Vec<String> = recipe::load_dir(dir)?
+        .iter()
+        .filter(|r| r.is_listed_by_default())
+        .flat_map(Recipe::install_hosts)
+        .chain(["github.com".to_owned(), "registry.npmjs.org".to_owned()])
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    Ok(hosts)
+}
+
+fn doctor(network_hosts: Vec<String>, json: bool) -> Result<ExitCode> {
+    if !json {
+        println!("WSLAgent 环境体检\n");
+    }
+    let report = preflight::run(&preflight::Options { network_hosts });
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        let width = report
+            .checks
+            .iter()
+            .map(|c| display_width(c.title))
+            .max()
+            .unwrap_or(0);
+        for check in &report.checks {
+            let mark = match check.status {
+                Status::Pass => "✔",
+                Status::Warn => "!",
+                Status::Fail => "✘",
+                Status::Info => "·",
+            };
+            println!("  {mark} {}  {}", pad(check.title, width), check.detail);
+            if let Some(fix) = &check.fix {
+                println!("    {}  修复：{fix}", pad("", width));
+            }
+        }
+        let (fails, warns) = (report.count(Status::Fail), report.count(Status::Warn));
+        println!();
+        match (fails, warns) {
+            (0, 0) => println!("全部通过，可以安装 Agent。"),
+            (0, w) => println!("基本满足条件，有 {w} 项提醒。"),
+            (f, _) => println!("发现 {f} 个问题需要先处理。"),
+        }
+    }
+    Ok(if report.ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn list(dir: &Path, all: bool, json: bool) -> Result<ExitCode> {
+    let recipes: Vec<Recipe> = recipe::load_dir(dir)?
+        .into_iter()
+        .filter(|r| all || r.is_listed_by_default())
+        .collect();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&recipes)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let header = ["ID", "名称", "厂商", "状态", "简介"];
+    let rows: Vec<[String; 5]> = recipes
+        .iter()
+        .map(|r| {
+            [
+                r.id.clone(),
+                r.name.clone(),
+                r.vendor.clone(),
+                r.status.to_string(),
+                r.summary.zh.clone(),
+            ]
+        })
+        .collect();
+    let widths: Vec<usize> = (0..4)
+        .map(|i| {
+            rows.iter()
+                .map(|row| display_width(&row[i]))
+                .chain([display_width(header[i])])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let print_row = |cells: [&str; 5]| {
+        let padded: Vec<String> = (0..4).map(|i| pad(cells[i], widths[i])).collect();
+        println!("{}  {}", padded.join("  "), cells[4]);
+    };
+    print_row(header);
+    for row in &rows {
+        print_row([&row[0], &row[1], &row[2], &row[3], &row[4]]);
+    }
+    if !all {
+        println!("\n共 {} 个。加 --all 可显示已淘汰的 Agent。", rows.len());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn show(dir: &Path, id: &str) -> Result<ExitCode> {
+    let recipes = recipe::load_dir(dir)?;
+    let Some(r) = recipes.iter().find(|r| r.id == id) else {
+        let ids: Vec<&str> = recipes.iter().map(|r| r.id.as_str()).collect();
+        bail!("没有 id 为 {id} 的 Agent。可选：{}", ids.join(", "));
+    };
+    println!("{}（{}）  [{}]", r.name, r.vendor, r.status);
+    println!("{}\n", r.summary.zh);
+    println!("官网：{}", r.homepage);
+    println!("文档：{}", r.docs);
+    if let Some(source) = &r.source {
+        println!("源码：{source}");
+    }
+    if let Some(target) = &r.replaced_by {
+        println!("已被 {target} 取代");
+    }
+    for note in &r.notes {
+        println!("注意：{note}");
+    }
+    if !r.requires.packages.is_empty() {
+        println!("\n系统依赖：");
+        for (manager, pkgs) in &r.requires.packages {
+            println!("  {manager}: {}", pkgs.join(" "));
+        }
+    }
+    if let Some(opt) = &r.requires.optional_packages {
+        println!("\n可选依赖（{}）：", opt.reason);
+        for (manager, pkgs) in &opt.packages {
+            println!("  {manager}: {}", pkgs.join(" "));
+        }
+    }
+    if !r.requires.runtime.is_empty() || r.requires.systemd {
+        println!("\n运行环境：");
+        for (name, version) in &r.requires.runtime {
+            println!("  {name} {version}");
+        }
+        if r.requires.systemd {
+            println!("  需要启用 systemd");
+        }
+    }
+    println!("\n安装步骤：");
+    for step in &r.install.steps {
+        println!("  $ {}", step.run);
+    }
+    for step in &r.install.post_install {
+        let tag = if step.interactive { "（交互）" } else { "" };
+        println!("  $ {}{tag}", step.run);
+    }
+    if !r.install.alternatives.is_empty() {
+        println!("\n备用安装方式：");
+        for alt in &r.install.alternatives {
+            println!("  [{}] $ {}", alt.name, alt.run);
+        }
+    }
+    println!("\n验证：$ {}", r.verify);
+    if let Some(update) = &r.update {
+        println!("更新：$ {update}");
+    }
+    println!("启动：$ {}", r.launch);
+    if let Some(auth) = &r.auth {
+        if let Some(how) = &auth.interactive {
+            println!("登录：{how}");
+        }
+        if !auth.env.is_empty() {
+            let names: Vec<&str> = auth.env.iter().map(|e| e.name.as_str()).collect();
+            println!("凭据环境变量：{}", names.join(", "));
+        }
+    }
+    println!("\n核对日期：{}", r.verified_at);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn validate(dir: &Path) -> Result<ExitCode> {
+    let issues = recipe::validate_dir(dir)?;
+    if issues.is_empty() {
+        let count = recipe::load_dir(dir)?.len();
+        println!("{count} 个配方全部通过校验（{}）", dir.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    for issue in &issues {
+        println!("✘ {}：{}", issue.file, issue.message);
+    }
+    println!("\n共 {} 个问题。", issues.len());
+    Ok(ExitCode::FAILURE)
+}
+
+/// Terminal column width: CJK and other wide characters take two columns.
+fn display_width(s: &str) -> usize {
+    s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+}
+
+fn pad(s: &str, width: usize) -> String {
+    let fill = width.saturating_sub(display_width(s));
+    format!("{s}{}", " ".repeat(fill))
+}

@@ -2,7 +2,7 @@
 schema: 1
 id: goose
 name: goose
-vendor: Agentic AI Foundation (Linux Foundation)
+vendor: AAIF (Linux Foundation)
 category: coding-agent
 status: stable
 homepage: https://github.com/aaif-goose/goose
