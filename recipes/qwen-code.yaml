@@ -1,0 +1,39 @@
+# Qwen Code — 阿里通义千问终端编程 Agent
+schema: 1
+id: qwen-code
+name: Qwen Code
+vendor: Alibaba Qwen
+category: coding-agent
+status: stable
+homepage: https://qwenlm.github.io/qwen-code-docs/
+docs: https://qwenlm.github.io/qwen-code-docs/en/users/overview
+source: https://github.com/QwenLM/qwen-code
+summary:
+  zh: 通义千问团队的开源终端 Agent，安装包托管在阿里云 OSS，国内网络下载顺畅。
+  en: Open-source terminal agent from the Qwen team; installer hosted on Alibaba Cloud OSS.
+
+requires:
+  # 独立安装包无需 Node.js；只有在没有对应平台安装包时才回退到 npm（需 Node.js >= 22）
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash
+  alternatives:
+    - name: npm
+      requires: { node: ">=22" }
+      run: npm install -g @qwen-code/qwen-code@latest
+
+bin: qwen
+verify: command -v qwen       # TODO: 确认官方版本命令；会话内可用 /doctor
+uninstall:
+  - curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/uninstall-qwen-standalone.sh | bash
+purge:
+  - rm -rf ~/.qwen              # 官方卸载默认保留配置
+
+auth:
+  interactive: 首次运行 qwen 选择提供商（Qwen 账号、阿里云百炼、第三方 API Key 等），会话内可用 /auth 切换
+
+launch: qwen
+verified_at: 2026-12-02

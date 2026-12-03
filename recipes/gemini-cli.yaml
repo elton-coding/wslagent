@@ -1,0 +1,39 @@
+# Google Gemini CLI（已进入淘汰期，默认不在列表中展示）
+schema: 1
+id: gemini-cli
+name: Gemini CLI
+vendor: Google
+category: coding-agent
+status: deprecated
+replaced_by: antigravity-cli
+homepage: https://geminicli.com
+docs: https://geminicli.com/docs/get-started/installation
+source: https://github.com/google-gemini/gemini-cli
+summary:
+  zh: 已由 Antigravity CLI 接替。仅适合企业版用户或使用付费 Gemini API Key 的用户。
+  en: Superseded by Antigravity CLI. Only for enterprise licences or paid Gemini API key users.
+notes:
+  - 2026-06-18 起对 Google AI Pro / Ultra 个人订阅和免费个人用户停止服务。
+  - Gemini Code Assist Standard / Enterprise 用户及付费 API Key 仍可使用。
+
+requires:
+  runtime: { node: ">=20" }   # TODO: 按官方文档核对 Node 版本要求
+
+install:
+  method: npm
+  steps:
+    - run: npm install -g @google/gemini-cli
+
+bin: gemini
+verify: gemini --version
+update: npm install -g @google/gemini-cli@latest
+uninstall:
+  - npm uninstall -g @google/gemini-cli
+
+auth:
+  env:
+    - name: GEMINI_API_KEY
+      optional: false
+
+launch: gemini
+verified_at: 2026-12-02

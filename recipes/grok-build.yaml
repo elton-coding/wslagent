@@ -1,0 +1,34 @@
+# Grok Build CLI（原 Cursor CLI，2026-11 与 Grok CLI 合并）
+schema: 1
+id: grok-build
+name: Grok Build CLI
+vendor: xAI
+category: coding-agent
+status: beta              # 刚完成合并，安装方式仍在变化，暂标为 beta
+homepage: https://cursor.com/cli
+docs: https://docs.grok.com/build/whats-new
+summary:
+  zh: Cursor 与 xAI 合并后的终端 Agent，底层是 Cursor 的 Agent 引擎，界面沿用 Grok 终端。
+  en: "The terminal agent that came out of the Cursor/xAI merger: Cursor's agent harness inside the Grok terminal UI."
+notes:
+  - 旧版 Cursor CLI 用户可运行 `cursor-agent update --channel grok` 迁移。
+  - 社区反馈 Grok CLI 与旧 Cursor CLI 都会在 ~/.local/bin 安装名为 agent 的命令，可能冲突；建议直接使用 grok / cursor-agent。
+  - TODO: 不同来源的安装地址不一致（x.ai/cli/unified/install.sh 与 x.ai/cli/install.sh），发布前需再次核对官网。
+
+requires:
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://x.ai/cli/unified/install.sh | bash
+
+bin: grok
+path: ~/.local/bin
+verify: command -v grok
+
+auth:
+  interactive: 运行 grok 后按提示登录 xAI / Cursor 账号
+
+launch: grok
+verified_at: 2026-12-02

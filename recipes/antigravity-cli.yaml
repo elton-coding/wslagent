@@ -1,0 +1,32 @@
+# Google Antigravity CLI — Gemini CLI 的继任者
+schema: 1
+id: antigravity-cli
+name: Antigravity CLI
+vendor: Google
+category: coding-agent
+status: stable
+homepage: https://antigravity.google
+docs: https://github.com/google-antigravity/antigravity-cli
+summary:
+  zh: Google 新一代 Agent 优先的命令行工具，接替 Gemini CLI，使用 Google 账号登录。
+  en: Google's agent-first CLI that replaces Gemini CLI; sign in with your Google account.
+notes:
+  - 2026-06-18 起，Gemini CLI 对个人 Google AI Pro / Ultra 与免费用户停止服务，官方迁移目标即 Antigravity CLI。
+  - Gemini CLI 的扩展（Extensions）在这里叫插件（plugins）。
+
+requires:
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+bin: agy
+verify: command -v agy        # TODO: 官方文档未给出版本命令，待确认
+
+auth:
+  interactive: 运行 agy，用 Google 账号登录；无浏览器环境会打印授权链接
+
+launch: agy
+verified_at: 2026-12-02

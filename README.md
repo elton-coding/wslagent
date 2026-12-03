@@ -1,0 +1,179 @@
+<div align="center">
+
+# WSLAgent
+
+**一键在 Windows 上拥有 Linux 版 AI Agent**
+
+自动搭好 WSL2 Linux 环境，再把 Claude Code、Codex、Antigravity、Copilot、OpenCode、Qwen Code、Kimi Code、OpenClaw 等主流 Agent 装好、配好，点一下就能用。
+
+![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
+![backend](https://img.shields.io/badge/backend-WSL2-E95420)
+![license](https://img.shields.io/badge/license-MIT-green)
+![status](https://img.shields.io/badge/status-开发中-orange)
+
+简体中文 | [English](README.en.md)
+
+</div>
+
+> [!NOTE]
+> 项目处于早期开发阶段，下文的功能按[路线图](#路线图)逐步实现。欢迎 Star 关注进度，或参与[贡献 Agent 配方](recipes/README.md)。
+
+---
+
+## 为什么要用 Linux 版的 Agent？
+
+如今几乎所有主流 AI Agent 都同时提供 Windows 和 Linux 版本，但在 Linux 里运行，体验往往明显更好：
+
+| | 在 Windows 上直接运行 | 在 WSLAgent 的 Linux 环境中运行 |
+|---|---|---|
+| **命令执行** | Agent 生成的多是 bash 命令，常遇到 PowerShell 引号转义、反斜杠路径、CRLF 换行等问题 | 原生 bash 环境，`grep`、`sed`、`find`、`make` 开箱即用，Agent 少走弯路 |
+| **额外依赖** | 部分 Agent 需要另装 Git for Windows / Git Bash 才能正常工作 | 不需要 |
+| **安全沙箱** | 能力有限 | Claude Code、Codex 等可以使用 Linux 内核提供的沙箱机制，限制 Agent 能访问的文件和网络 |
+| **与生产环境一致** | 本地是 Windows，服务器、Docker、CI 却是 Linux | 开发、测试、部署用同一套环境，`apt install` 一行装好工具链 |
+| **文件性能** | `git status`、`npm install` 等大量小文件操作较慢 | 项目放在 Linux 文件系统里，通常明显更快 |
+| **后台常驻** | 需要自己处理服务管理 | 用 systemd 托管，例如 OpenClaw 的 Gateway 服务 |
+| **出问题怎么办** | Agent 改坏的是你的系统 | Agent 运行在独立的 Linux 实例里，删掉重建或回滚快照即可，Windows 不受影响 |
+
+## 那为什么不自己装？
+
+自己在 Windows 上配置一套能用的 Linux Agent 环境，通常要过这些关：
+
+- 进 BIOS 开启 CPU 虚拟化，打开 Windows 功能，重启，再安装 WSL
+- 选发行版、建用户、换国内软件源
+- 每个 Agent 的安装方式都不一样：有的用安装脚本，有的要特定版本的 Node.js 或 Python
+- 配置 PATH、代理，处理 WSL 里的浏览器登录
+- 把 Agent 加到 Windows Terminal，让它和 VS Code 配合使用
+
+**WSLAgent 把这些步骤全部自动化。** 你只需要选择想用的 Agent。
+
+## 功能
+
+- 🩺 **环境体检与自动修复**：检查系统版本、CPU 虚拟化、WSL 功能和磁盘空间，能修的自动修，修不了的给出图文指引；需要重启时自动续装
+- 🐧 **发行版任选**：Ubuntu、Debian、Fedora、Arch、openSUSE 等，默认推荐 Ubuntu LTS
+- 🤖 **主流 Agent 一键安装**：安装命令全部来自各 Agent 官网，安装前完整展示将要执行的命令
+- 🧱 **一个 Agent 一个独立环境**：互不干扰，也不会弄乱你自己已有的 WSL 发行版
+- 🔒 **三档隔离**：宽松 / 标准 / 严格，可禁止 Agent 读写 Windows 磁盘、调用 Windows 程序
+- 📸 **快照与回滚**：执行高风险任务前一键备份，出问题一键恢复
+- 🔑 **凭据安全保管**：API Key 存放在 Windows 凭据管理器中，启动时注入，不以明文写入 Linux
+- 🌏 **国内网络友好**：一键切换 apt / npm / pip 镜像源，支持跟随 Windows 系统代理，内置连通性诊断
+- 🚀 **开箱即用的入口**：自动生成 Windows Terminal 配置、桌面快捷方式，支持用 VS Code 打开
+- 🔄 **统一更新与卸载**：在一个界面里管理所有 Agent 的版本
+- ⌨️ **图形界面与命令行都有**：命令行也方便写进脚本批量部署
+
+## 支持的 Agent
+
+| Agent | 厂商 | 特点 |
+|---|---|---|
+| **Claude Code** | Anthropic | 擅长理解大型代码库、多文件重构和长任务自主执行 |
+| **Codex CLI** | OpenAI | 开源，可用 ChatGPT 账号登录 |
+| **Antigravity CLI** | Google | Gemini CLI 的继任者，用 Google 账号登录 |
+| **GitHub Copilot CLI** | GitHub | 与 GitHub 仓库、Issue、PR 深度集成 |
+| **OpenCode** | Anomaly | 完全开源，不绑定模型厂商，可接本地模型 |
+| **Qwen Code** | 阿里通义 | 开源，安装包托管在阿里云，国内下载快 |
+| **Kimi Code** | 月之暗面 | 开源，支持 Kimi 账号和开放平台 API Key |
+| **OpenClaw** | OpenClaw | 开源个人 AI 助理，以后台服务常驻 |
+| **Aider** | Aider | 老牌开源结对编程工具，每次修改自动提交 Git |
+| **goose** | Linux 基金会 AAIF | 开源通用 Agent，可接入 85+ 模型提供商 |
+| **Grok Build CLI** | xAI | 原 Cursor CLI（Beta） |
+
+想要的 Agent 不在列表里？每个 Agent 只是 [`recipes/`](recipes/) 下的一个 YAML 文件，欢迎[提交配方](recipes/README.md#贡献新配方)。
+
+> 各 Agent 本身需要相应的账号、订阅或 API Key，WSLAgent 只负责安装和配置。
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    A[启动 WSLAgent] --> B{环境体检}
+    B -- 需要修复 --> C[开启虚拟化 / WSL 功能<br/>必要时重启后续装]
+    C --> B
+    B -- 通过 --> D[选择 Agent 和发行版]
+    D --> E[创建独立的 WSL2 实例<br/>配置隔离、镜像、代理]
+    E --> F[按官方配方安装 Agent]
+    F --> G[登录 / 填写 API Key]
+    G --> H[从 Windows Terminal、<br/>快捷方式或 VS Code 启动]
+```
+
+## 快速开始（规划中）
+
+**图形界面**：从 [Releases](../../releases) 下载安装包，打开后按向导操作。
+
+**命令行**：
+
+```powershell
+winget install WSLAgent          # 上架后可用
+wslagent doctor                  # 环境体检
+wslagent install claude-code     # 安装 Agent（默认 Ubuntu LTS、标准隔离）
+wslagent run claude-code         # 启动
+```
+
+更多选项：
+
+```powershell
+wslagent install qwen-code --distro debian-12 --isolation strict --mirror tuna
+wslagent snapshot claude-code
+wslagent list
+wslagent update --all
+wslagent remove codex
+```
+
+## 系统要求
+
+- Windows 10 2004（build 19041）及以上，或 Windows 11；家庭版也可以
+- CPU 支持并已在 BIOS 中开启虚拟化（Intel VT-x / AMD-V）
+- 建议 8GB 以上内存，每个 Agent 环境预留 5GB 以上磁盘空间
+- 如果 Windows 本身运行在虚拟机里，宿主机需要开启嵌套虚拟化
+
+## 安全与隐私
+
+- **安装命令可审查**：所有配方开源，安装前完整展示将要执行的命令和下载来源
+- **只用官方来源**：配方中的安装地址必须来自 Agent 官网或官方仓库
+- **默认隔离**：默认采用"标准"隔离，Agent 看不到你的 Windows 磁盘，只能访问你指定的工作目录
+- **凭据不落盘**：API Key 保存在 Windows 凭据管理器中
+- **不收集数据**：WSLAgent 本身不上传任何使用数据
+
+## 常见问题
+
+<details>
+<summary><b>会影响我已经装好的 WSL 发行版吗？</b></summary>
+
+不会。WSLAgent 为每个 Agent 创建名为 `wslagent-<agent>` 的独立实例，不修改你已有的发行版。
+</details>
+
+<details>
+<summary><b>我的代码放在哪里？</b></summary>
+
+推荐放在 Linux 实例内的 `~/workspace`，性能最好。如果代码必须留在 Windows 磁盘上，可以在"标准"隔离下把指定目录共享给 Agent。
+</details>
+
+<details>
+<summary><b>不需要了，怎么彻底删除？</b></summary>
+
+在界面中卸载对应 Agent，或运行 `wslagent remove <agent>`。整个 Linux 实例会被删除，不留残余。
+</details>
+
+<details>
+<summary><b>公司电脑能用吗？</b></summary>
+
+取决于公司的策略。如果组策略禁用了 WSL 或虚拟化，WSLAgent 会明确提示，不会尝试绕过。
+</details>
+
+## 路线图
+
+- [ ] **v0.1** 命令行版本：环境体检、自动安装 WSL、Ubuntu、首批 Agent 配方
+- [ ] **v0.2** 图形向导、镜像与代理、Windows Terminal 集成、凭据管理
+- [ ] **v0.3** 多发行版、三档隔离、快照与回滚
+- [ ] **v0.4** 在线配方仓库与社区贡献流程、统一更新与卸载
+- [ ] **v1.0** 代码签名、winget / Scoop 上架、多语言界面
+
+详细设计见 [docs/design.md](docs/design.md)，Agent 安装方式调研见 [docs/agents-research.md](docs/agents-research.md)。
+
+## 参与贡献
+
+最容易上手的贡献是**新增或更新 Agent 配方**：Agent 的安装方式变化很快，你的一个 PR 就能帮到所有用户。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+[MIT](LICENSE)
+
+本项目与上述各 Agent 的厂商没有隶属关系。各产品名称和商标归其各自所有者所有。

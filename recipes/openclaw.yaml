@@ -1,0 +1,43 @@
+# OpenClaw — 开源个人 AI 助理（常驻后台的 Gateway + 多渠道接入）
+schema: 1
+id: openclaw
+name: OpenClaw
+vendor: OpenClaw
+category: personal-assistant
+status: stable
+homepage: https://openclaw.ai
+docs: https://docs.openclaw.ai/install/installer
+summary:
+  zh: 开源的个人 AI 助理，以后台服务（Gateway）方式常驻运行。在 WSL2 中可用 systemd 托管，开机即用。
+  en: Open-source personal AI assistant that runs as a background Gateway; managed by systemd inside WSL2.
+
+requires:
+  # 安装脚本会在缺少时自动安装 Node 24 LTS（NodeSource）和 Git
+  packages: {}
+  # 后台常驻依赖 systemd 用户服务：引擎需确保 /etc/wsl.conf 中 [boot] systemd=true
+  systemd: true
+
+install:
+  method: script
+  steps:
+    # 先跳过交互式向导，安装完成后由应用单独引导用户完成 onboarding
+    - run: curl -fsSL --proto '=https' --tlsv1.2 https://openclaw.ai/install.sh | bash -s -- --no-onboard
+  post_install:
+    - run: openclaw onboard --install-daemon
+      interactive: true
+  alternatives:
+    - name: npm
+      requires: { node: ">=24.16.0" }
+      run: npm install -g openclaw@latest --allow-scripts=openclaw   # npm 11.15 及更早版本去掉 --allow-scripts 参数
+
+bin: openclaw
+verify: openclaw --version
+doctor: openclaw doctor
+health: openclaw gateway status
+update: openclaw update
+
+auth:
+  interactive: 在 openclaw onboard 向导中配置模型提供商和接入渠道
+
+launch: openclaw
+verified_at: 2026-12-02

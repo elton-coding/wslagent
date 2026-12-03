@@ -1,0 +1,35 @@
+# OpenCode — 开源、模型无关的终端编程 Agent
+schema: 1
+id: opencode
+name: OpenCode
+vendor: Anomaly
+category: coding-agent
+status: stable
+homepage: https://opencode.ai
+docs: https://opencode.ai/docs
+source: https://github.com/anomalyco/opencode
+summary:
+  zh: 完全开源、不绑定模型厂商的终端编程 Agent，可接入数十家模型提供商（含国产模型和本地模型）。
+  en: Fully open-source, provider-agnostic terminal coding agent; works with dozens of model providers including local models.
+
+requires:
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://opencode.ai/v2/install | bash
+  alternatives:
+    - name: npm
+      run: npm install -g @opencode/cli
+
+bin: opencode
+# 安装脚本依次尝试 $OPENCODE_INSTALL_DIR、$XDG_BIN_DIR、$HOME/bin，最后是 $HOME/.opencode/bin
+path: ~/.opencode/bin
+verify: command -v opencode   # TODO: 确认官方版本命令
+
+auth:
+  interactive: 启动 opencode 后在界面中输入 /connect 连接模型提供商
+
+launch: opencode
+verified_at: 2026-12-02

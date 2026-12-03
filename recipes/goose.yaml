@@ -1,0 +1,35 @@
+# goose — Linux 基金会 AAIF 旗下的开源通用 Agent
+schema: 1
+id: goose
+name: goose
+vendor: Agentic AI Foundation (Linux Foundation)
+category: coding-agent
+status: stable
+homepage: https://github.com/aaif-goose/goose
+docs: https://github.com/aaif-goose/goose
+source: https://github.com/aaif-goose/goose
+summary:
+  zh: 由 Block 开源、现归属 Linux 基金会 AAIF 的通用 Agent，可接入 85+ 模型提供商，扩展基于 MCP。
+  en: General-purpose open-source agent started by Block, now under the Linux Foundation's AAIF; 85+ providers, MCP-based extensions.
+
+requires:
+  packages:
+    # TODO: 待验证——安装脚本解压 .tar.bz2 需要 bzip2
+    apt: [bzip2]
+    dnf: [bzip2]
+    pacman: [bzip2]
+    apk: [bzip2]
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash
+
+bin: goose
+verify: command -v goose      # TODO: 确认官方版本命令
+
+auth:
+  interactive: 运行 goose configure 选择模型提供商并填写 API Key
+
+launch: goose
+verified_at: 2026-12-02

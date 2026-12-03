@@ -1,0 +1,43 @@
+# GitHub Copilot CLI
+schema: 1
+id: copilot-cli
+name: GitHub Copilot CLI
+vendor: GitHub
+category: coding-agent
+status: stable
+homepage: https://github.com/features/copilot/cli
+docs: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
+summary:
+  zh: GitHub 官方终端 Agent，与 GitHub 仓库、Issue、PR 深度集成，需要 Copilot 订阅。
+  en: GitHub's terminal agent with deep repo/issue/PR integration; requires a Copilot subscription.
+
+requires:
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://gh.io/copilot-install | bash
+  alternatives:
+    - name: npm
+      requires: { node: ">=22", npm: ">=10" }
+      run: npm install -g @github/copilot
+      # 若 ~/.npmrc 设置了 ignore-scripts=true：
+      # npm_config_ignore_scripts=false npm install -g @github/copilot
+
+bin: copilot
+verify: command -v copilot    # TODO: 确认官方版本命令
+
+auth:
+  interactive: 首次启动后输入 /login，使用 GitHub 或 Microsoft Entra 账号登录
+  env:
+    # 按优先级读取；需要带 "Copilot Requests" 权限的细粒度 PAT
+    - name: COPILOT_GITHUB_TOKEN
+      optional: true
+    - name: GH_TOKEN
+      optional: true
+    - name: GITHUB_TOKEN
+      optional: true
+
+launch: copilot
+verified_at: 2026-12-02

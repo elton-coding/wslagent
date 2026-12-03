@@ -1,0 +1,12 @@
+# 默认统一使用 LF：配方和脚本要在 Linux 中执行
+* text=auto eol=lf
+
+# Windows 脚本保留 CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# 二进制
+*.png binary
+*.ico binary
+*.icns binary

@@ -1,0 +1,39 @@
+# OpenAI Codex CLI
+schema: 1
+id: codex
+name: Codex CLI
+vendor: OpenAI
+category: coding-agent
+status: stable
+homepage: https://openai.com/codex
+docs: https://learn.chatgpt.com/docs/codex/cli
+source: https://github.com/openai/codex
+summary:
+  zh: OpenAI 的开源终端编程 Agent，可用 ChatGPT 账号登录，在 Linux 上有内核级沙箱保护。
+  en: OpenAI's open-source terminal coding agent; sign in with ChatGPT; kernel-level sandboxing on Linux.
+
+requires:
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://chatgpt.com/codex/install.sh | sh
+  env:
+    # 默认从 releases.openai.com 下载，失败时回退到 GitHub Releases。
+    # 设为 false 可强制走 GitHub Releases（配合镜像/代理时有用）。
+    CODEX_INSTALLER_USE_RELEASES_OPENAI_COM: ""
+  alternatives:
+    - name: npm
+      requires: { node: ">=22" }
+      run: npm install -g @openai/codex
+
+bin: codex
+verify: codex --version
+update: curl -fsSL https://chatgpt.com/codex/install.sh | sh   # 官方文档：重新运行安装脚本即更新
+
+auth:
+  interactive: 运行 codex，选择 "Sign in with ChatGPT"（Plus / Pro / Business / Edu / Enterprise），也支持 API Key 登录
+
+launch: codex
+verified_at: 2026-12-02

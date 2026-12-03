@@ -1,0 +1,54 @@
+# Claude Code — Anthropic 官方终端编程 Agent
+schema: 1
+id: claude-code
+name: Claude Code
+vendor: Anthropic
+category: coding-agent
+status: stable
+homepage: https://www.anthropic.com/claude-code
+docs: https://code.claude.com/docs/en/setup
+summary:
+  zh: Anthropic 出品的终端编程 Agent，擅长理解大型代码库、多文件重构和长任务自主执行。
+  en: Anthropic's terminal coding agent, strong at large-codebase understanding, multi-file refactors and long autonomous tasks.
+
+requires:
+  # 原生安装器无需 Node.js
+  packages: {}
+  optional_packages:
+    # Linux/WSL2 上启用 Claude Code 的系统级沙箱需要 bubblewrap + socat
+    reason: sandbox
+    apt: [bubblewrap, socat]
+    dnf: [bubblewrap, socat]
+    pacman: [bubblewrap, socat]
+    apk: [bubblewrap, socat, libgcc, libstdc++, ripgrep]
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://claude.ai/install.sh | bash
+  alternatives:
+    - name: npm
+      requires: { node: ">=22" }
+      run: npm install -g @anthropic-ai/claude-code@latest
+    # 另有官方签名的 apt / dnf / apk 软件源，可在后续版本支持
+
+bin: claude
+path: ~/.local/bin
+verify: claude --version
+doctor: claude doctor
+update: claude update        # 原生安装默认也会在后台自动更新
+uninstall:
+  - rm -f ~/.local/bin/claude
+  - rm -rf ~/.local/share/claude
+purge:                        # 同时删除配置和登录信息
+  - rm -rf ~/.claude
+  - rm -f ~/.claude.json
+
+auth:
+  interactive: 运行 claude，按提示在浏览器中登录（需要 Pro / Max / Team / Enterprise 或 Console 账号）
+  env:
+    - name: ANTHROPIC_API_KEY
+      optional: true
+
+launch: claude
+verified_at: 2026-12-02

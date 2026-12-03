@@ -1,0 +1,39 @@
+# Aider — 以 Git 为核心的结对编程 Agent
+schema: 1
+id: aider
+name: Aider
+vendor: Aider
+category: coding-agent
+status: stable
+homepage: https://aider.chat
+docs: https://aider.chat/docs/install.html
+source: https://github.com/Aider-AI/aider
+summary:
+  zh: 老牌开源结对编程工具，每次修改自动生成 Git 提交，支持几乎所有主流模型。
+  en: Veteran open-source pair-programming tool; auto-commits every change to Git and supports almost every major model.
+
+requires:
+  # 安装脚本基于 uv，会自动准备独立的 Python 3.12
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -LsSf https://aider.chat/install.sh | sh
+  alternatives:
+    - name: uv
+      run: uv tool install --force --python python3.12 --with pip aider-chat@latest
+    - name: pipx
+      requires: { python: ">=3.9,<3.13" }
+      run: pipx install aider-chat
+  # 官方不建议使用系统包管理器（apt 等）安装
+
+bin: aider
+verify: command -v aider      # 找不到命令时可尝试 python -m aider
+
+auth:
+  # 例：aider --model sonnet --api-key anthropic=<key>
+  interactive: 通过 --api-key <provider>=<key> 参数或对应厂商的环境变量提供 API Key
+
+launch: aider
+verified_at: 2026-12-02

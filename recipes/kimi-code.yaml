@@ -1,0 +1,40 @@
+# Kimi Code CLI — 月之暗面终端编程 Agent
+schema: 1
+id: kimi-code
+name: Kimi Code
+vendor: Moonshot AI
+category: coding-agent
+status: stable
+homepage: https://www.kimi.com/code
+docs: https://moonshotai.github.io/kimi-code/en/guides/getting-started
+source: https://github.com/MoonshotAI/kimi-code
+summary:
+  zh: 月之暗面 Kimi 的开源终端编程 Agent。Windows 原生版本依赖 Git Bash，在 Linux 中运行更顺畅。
+  en: Moonshot AI's open-source terminal coding agent. The native Windows build needs Git Bash; it runs more smoothly on Linux.
+
+requires:
+  # 官方脚本无需预装 Node.js
+  packages: {}
+
+install:
+  method: script
+  steps:
+    - run: curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
+  alternatives:
+    - name: npm
+      requires: { node: ">=22.19.0" }
+      run: npm install -g @moonshot-ai/kimi-code
+
+bin: kimi
+verify: kimi --version
+update: kimi upgrade
+uninstall:
+  - rm -f "$(command -v kimi)"
+purge:
+  - rm -rf ~/.kimi-code         # 可用 KIMI_CODE_HOME 改变数据目录
+
+auth:
+  interactive: 启动 kimi 后输入 /login，选择 Kimi Code（OAuth 设备码登录）或 Kimi 开放平台 API Key
+
+launch: kimi
+verified_at: 2026-12-02
