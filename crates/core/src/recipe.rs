@@ -384,7 +384,7 @@ pub fn check_recipe(r: &Recipe, stem: &str) -> Vec<String> {
     problems
 }
 
-fn is_valid_id(id: &str) -> bool {
+pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('-')
         && !id.ends_with('-')

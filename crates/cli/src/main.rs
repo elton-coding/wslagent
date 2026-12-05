@@ -5,6 +5,8 @@ use std::process::ExitCode;
 use wslagent_core::preflight::{self, Status};
 use wslagent_core::recipe::{self, Recipe};
 
+mod manage;
+
 #[derive(Parser)]
 #[command(
     name = "wslagent",
@@ -45,6 +47,26 @@ enum Command {
         /// Agent 的 id，例如 claude-code
         id: String,
     },
+    /// 安装 Agent（可选多个）；默认装进共用环境 default，不存在时自动创建
+    Install(manage::InstallArgs),
+    /// 从环境中卸载 Agent
+    Uninstall(manage::UninstallArgs),
+    /// 启动已安装的 Agent；-- 之后的参数原样传给 Agent
+    Run {
+        /// Agent 的 id
+        id: String,
+        /// Agent 所在的环境（只装在一个环境里时可省略）
+        #[arg(long)]
+        env: Option<String>,
+        /// 传给 Agent 的参数
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// 管理环境（每个环境是一个独立的 WSL 实例）
+    Env {
+        #[command(subcommand)]
+        command: manage::EnvCommand,
+    },
     /// 校验配方文件（供配方贡献者和 CI 使用）
     Validate,
 }
@@ -76,6 +98,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::List { all, json } => list(&recipes_dir()?, *all, *json),
         Command::Show { id } => show(&recipes_dir()?, id),
+        Command::Install(args) => manage::install(&recipes_dir()?, args),
+        Command::Uninstall(args) => manage::uninstall(&recipes_dir()?, args),
+        Command::Run { id, env, args } => manage::run(&recipes_dir()?, id, env.as_deref(), args),
+        Command::Env { command } => manage::env(command),
         Command::Validate => validate(&recipes_dir()?),
     }
 }
@@ -142,40 +168,52 @@ fn list(dir: &Path, all: bool, json: bool) -> Result<ExitCode> {
         println!("{}", serde_json::to_string_pretty(&recipes)?);
         return Ok(ExitCode::SUCCESS);
     }
-    let header = ["ID", "名称", "厂商", "状态", "简介"];
-    let rows: Vec<[String; 5]> = recipes
+    let envs = manage::live_envs();
+    let header: Vec<String> = ["ID", "名称", "厂商", "状态", "已装在", "简介"]
+        .map(String::from)
+        .to_vec();
+    let rows: Vec<Vec<String>> = recipes
         .iter()
         .map(|r| {
-            [
+            let installed_in: Vec<&str> = envs
+                .iter()
+                .filter(|e| e.agents.contains_key(&r.id))
+                .map(|e| e.env.as_str())
+                .collect();
+            vec![
                 r.id.clone(),
                 r.name.clone(),
                 r.vendor.clone(),
                 r.status.to_string(),
+                installed_in.join(","),
                 r.summary.zh.clone(),
             ]
         })
         .collect();
-    let widths: Vec<usize> = (0..4)
-        .map(|i| {
-            rows.iter()
-                .map(|row| display_width(&row[i]))
-                .chain([display_width(header[i])])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let print_row = |cells: [&str; 5]| {
-        let padded: Vec<String> = (0..4).map(|i| pad(cells[i], widths[i])).collect();
-        println!("{}  {}", padded.join("  "), cells[4]);
-    };
-    print_row(header);
-    for row in &rows {
-        print_row([&row[0], &row[1], &row[2], &row[3], &row[4]]);
-    }
+    print_table(&header, &rows);
     if !all {
         println!("\n共 {} 个。加 --all 可显示已淘汰的 Agent。", rows.len());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Print rows with every column but the last padded to a common width.
+fn print_table(header: &[String], rows: &[Vec<String>]) {
+    let last = header.len() - 1;
+    let widths: Vec<usize> = (0..last)
+        .map(|i| {
+            rows.iter()
+                .map(Vec::as_slice)
+                .chain([header])
+                .map(|row| display_width(&row[i]))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    for row in std::iter::once(header).chain(rows.iter().map(Vec::as_slice)) {
+        let padded: Vec<String> = (0..last).map(|i| pad(&row[i], widths[i])).collect();
+        println!("{}  {}", padded.join("  "), row[last]);
+    }
 }
 
 fn show(dir: &Path, id: &str) -> Result<ExitCode> {

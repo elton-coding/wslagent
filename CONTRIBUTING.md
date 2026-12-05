@@ -33,8 +33,8 @@ Agent 的安装方式变化很快，配方是最需要社区维护的部分。
 
 | 目录 | 内容 |
 |---|---|
-| `crates/core` | 核心引擎：配方加载与校验（`recipe`）、`wsl.exe` 封装（`wsl`）、环境体检（`preflight`） |
-| `crates/cli` | 命令行 `wslagent` |
+| `crates/core` | 核心引擎：配方加载与校验（`recipe`）、`wsl.exe` 封装（`wsl`）、环境体检（`preflight`）、环境创建与 Agent 安装（`provision`） |
+| `crates/cli` | 命令行 `wslagent`；`manage.rs` 是 install / uninstall / run / env 命令 |
 
 本地开发需要 Rust stable 和 Visual Studio 生成工具（MSVC）。提交前请确保以下命令都通过：
 

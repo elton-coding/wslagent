@@ -35,7 +35,8 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 - 🩺 **Preflight and auto-fix**: OS version, CPU virtualization, WSL features and disk space; resumes automatically after a required reboot
 - 🐧 **Pick your distro**: Ubuntu, Debian, Fedora, Arch, openSUSE and more
 - 🤖 **One-click agents**: install commands come from each agent's official docs and are shown to you before they run
-- 🧱 **One isolated instance per agent**: your existing WSL distros stay untouched
+- ✅ **Pick any set of agents** and install them in one go
+- 🧱 **Shared or separate environments**: by default all agents share one Linux environment and `~/workspace`; put any agent in its own environment when you want isolation. Your existing WSL distros stay untouched
 - 🔒 **Three isolation levels**: optionally block access to Windows drives and Windows executables
 - 📸 **Snapshots and rollback**
 - 🔑 **Secrets in Windows Credential Manager**, injected at launch, never written to Linux in plain text
@@ -51,14 +52,34 @@ Each agent is just a YAML file in [`recipes/`](recipes/). Missing one? [Send a r
 
 Each agent still needs its own account, subscription or API key; WSLAgent only installs and configures it.
 
-## Quick start (planned)
+## Try it now
+
+The CLI can already check your machine, install, launch and manage agents. Build it with [Rust](https://rustup.rs):
 
 ```powershell
-winget install WSLAgent
-wslagent doctor
-wslagent install claude-code
-wslagent run claude-code
+git clone https://github.com/elton-coding/wslagent.git
+cd wslagent
+cargo build --release      # target\release\wslagent.exe
 ```
+
+```powershell
+wslagent doctor                          # preflight checks (--network also probes download hosts)
+wslagent list                            # available agents and where they are installed
+wslagent install                         # pick agents from a numbered list (e.g. 1,3,5)
+wslagent install claude-code codex       # or name them directly
+wslagent run claude-code                 # start an agent in ~/workspace
+wslagent env shell                       # open a Linux shell
+wslagent install openclaw --env assistant --isolation strict   # separate, strictly isolated environment
+wslagent env list                        # environments and their agents
+wslagent uninstall codex                 # remove an agent (--purge also removes its config)
+wslagent env remove assistant            # delete a whole environment
+```
+
+Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host.
+
+Every install shows the full list of steps and commands first; `--dry-run` only shows them. Re-running an interrupted install skips what is already done.
+
+A packaged GUI and `winget install WSLAgent` are planned.
 
 ## Requirements
 

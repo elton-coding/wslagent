@@ -2,12 +2,12 @@
 
 ## 定位
 
-一个开源的 Windows 应用：自动检查并开启 WSL2，安装用户选择的 Linux 发行版，再在其中装好、配置好并启动用户选择的 Agent。
+一个开源的 Windows 应用：自动检查并开启 WSL2，搭建 Linux 环境，再在其中装好、配置好并启动用户选择的一个或多个 Agent。
 
 三个核心价值：
 
 1. **零门槛**：用户不需要了解 WSL、BIOS 虚拟化、包管理器或 Node 版本。
-2. **隔离**：每个 Agent 默认装在独立的 WSL 实例里，可以关闭对 Windows 磁盘和 Windows 程序的访问，并随时快照、回滚。
+2. **隔离**：Agent 运行在 WSLAgent 自己管理的 WSL 实例（环境）里，可以关闭对 Windows 磁盘和 Windows 程序的访问，并随时快照、回滚。
 3. **可扩展**：Agent 的安装方式写在 [recipes/](../recipes/) 下的 YAML 配方里，新增 Agent 不用改代码。
 
 ## 技术选型
@@ -40,10 +40,31 @@
 └───────────────┬──────────────────────────────┘
                 │ wsl.exe -d <实例> -u <用户> -- bash -lc "..."
 ┌───────────────▼──────────────────────────────┐
-│ WSL2 实例：wslagent-<agent>                    │
-│  /etc/wsl.conf（隔离策略、systemd）  Agent      │
+│ 环境 = WSL2 实例：wslagent-<环境名>            │
+│  /etc/wsl.conf（隔离策略、systemd）             │
+│  Agent A、Agent B ……  共用 ~/workspace          │
 └──────────────────────────────────────────────┘
 ```
+
+## 环境模型
+
+- **环境**是 WSLAgent 创建和管理的一个 WSL 实例，命名为 `wslagent-<环境名>`。隔离等级、Linux 用户、发行版都是环境级别的设置。
+- 用户可以一次选择多个 Agent。默认全部装进 `default` 环境，共用 `~/workspace`，方便在同一份代码上换着用不同 Agent。
+- 想隔离的 Agent（例如常驻后台的 OpenClaw，或不太信任的实验性 Agent）用 `--env <名字>` 放进单独的环境，并可设置更严格的隔离等级。
+- 环境的记录保存在 `%LOCALAPPDATA%\wslagent\state\envs\<环境名>.json`（发行版、用户、隔离等级、位置、已装 Agent）。往已有环境里加 Agent 时沿用原有设置，除非显式指定。
+
+### 安装流程
+
+1. 环境不存在时：`wsl --install <发行版> --name wslagent-<环境名> --location <目录> --no-launch`
+2. 以 root 安装基础依赖：所有选中 Agent 所需系统包的并集，按发行版的包管理器（apt / dnf / zypper / pacman / apk）安装
+3. 创建普通用户（免密 sudo），建好 `~/workspace`
+4. 写入 `/etc/wsl.conf`（隔离等级、systemd、默认用户），`wsl --manage --set-default-user`，`wsl --terminate` 使配置生效
+5. 依次为每个 Agent：执行配方的安装步骤 → 交互式初始化（在终端里运行时）→ `verify` 验证
+6. 成功后更新环境记录
+
+脚本以 base64 编码后通过 `bash -lc 'source <(printf %s … | base64 -d)'` 传入实例，避免 Windows 命令行、wsl.exe、bash 三层转义互相干扰，同时保留终端作为标准输入，交互式步骤可以正常使用。
+
+重复运行同一条安装命令是安全的：已存在的环境不会重建，已通过 `verify` 的 Agent 会跳过安装步骤。
 
 ## 模块要点
 
@@ -95,6 +116,8 @@ API Key 存入 Windows 凭据管理器（DPAPI 加密），启动 Agent 时以�
 
 ### NetConfig
 
+- 已实现：`--proxy` 把代理写入环境的 `/etc/profile.d/wslagent-proxy.sh`（`http_proxy` 等变量），所有登录 shell（包括安装步骤和 `wslagent run`）都会加载；设置保存在环境记录里。
+- 已知问题：Windows 代理软件开 TUN 模式时，WSL 镜像网络会把 TUN 网卡当作默认路由，环境内连接能建立但收不到数据。用 `--proxy` 指向代理软件的本地端口即可绕开。后续让 `doctor` 在环境内实测连通性并自动给出建议。
 - 生成 `.wslconfig`，可选 `networkingMode=mirrored`、`autoProxy=true`。
 - 一键切换 apt / dnf / pacman / npm / pip 国内镜像。
 - 连通性诊断：逐个检测 GitHub、npm 和各 Agent 安装域名。
@@ -105,16 +128,29 @@ API Key 存入 Windows 凭据管理器（DPAPI 加密），启动 Agent 时以�
 - 桌面 / 开始菜单快捷方式：`wsl -d <实例> --cd ~ -- <launch>`。
 - 可选"用 VS Code 打开"：`code --remote wsl+<实例>`。
 
-## 命令行（规划）
+## 命令行
+
+已实现：
 
 ```
-wslagent doctor
-wslagent list
-wslagent install <agent> [--distro ubuntu-24.04] [--isolation standard] [--mirror tuna]
-wslagent run <agent>
-wslagent update <agent>
-wslagent snapshot <agent>
-wslagent remove <agent>
+wslagent doctor [--network] [--json]
+wslagent list [--all] [--json]
+wslagent show <agent>
+wslagent install [<agent>...] [--env default] [--distro Ubuntu-24.04] [--isolation standard|permissive|strict]
+                 [--user NAME] [--location DIR] [--proxy URL|none] [--web-download] [--reinstall] [--skip-onboard]
+                 [--dry-run] [-y]
+wslagent uninstall <agent>... [--env NAME] [--purge] [-y]
+wslagent run <agent> [--env NAME] [-- 参数...]
+wslagent env list | shell [NAME] | remove NAME [-y]
+wslagent validate
+```
+
+规划中：
+
+```
+wslagent update [<agent>... | --all]
+wslagent env snapshot NAME / env restore NAME
+wslagent install ... --mirror tuna
 ```
 
 ## 路线图

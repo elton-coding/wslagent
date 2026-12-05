@@ -51,7 +51,8 @@
 - 🩺 **环境体检与自动修复**：检查系统版本、CPU 虚拟化、WSL 功能和磁盘空间，能修的自动修，修不了的给出图文指引；需要重启时自动续装
 - 🐧 **发行版任选**：Ubuntu、Debian、Fedora、Arch、openSUSE 等，默认推荐 Ubuntu LTS
 - 🤖 **主流 Agent 一键安装**：安装命令全部来自各 Agent 官网，安装前完整展示将要执行的命令
-- 🧱 **一个 Agent 一个独立环境**：互不干扰，也不会弄乱你自己已有的 WSL 发行版
+- ✅ **想装哪些就选哪些**：一次勾选多个 Agent，统一安装、统一管理
+- 🧱 **环境可共用也可分开**：默认所有 Agent 装进同一个 Linux 环境，共用代码目录、随时换着用；想隔离的 Agent 可以单独放进另一个环境。都不会弄乱你自己已有的 WSL 发行版
 - 🔒 **三档隔离**：宽松 / 标准 / 严格，可禁止 Agent 读写 Windows 磁盘、调用 Windows 程序
 - 📸 **快照与回滚**：执行高风险任务前一键备份，出问题一键恢复
 - 🔑 **凭据安全保管**：API Key 存放在 Windows 凭据管理器中，启动时注入，不以明文写入 Linux
@@ -87,47 +88,61 @@ flowchart LR
     A[启动 WSLAgent] --> B{环境体检}
     B -- 需要修复 --> C[开启虚拟化 / WSL 功能<br/>必要时重启后续装]
     C --> B
-    B -- 通过 --> D[选择 Agent 和发行版]
-    D --> E[创建独立的 WSL2 实例<br/>配置隔离、镜像、代理]
-    E --> F[按官方配方安装 Agent]
+    B -- 通过 --> D[勾选要安装的 Agent]
+    D --> E[创建或复用 Linux 环境<br/>配置隔离、镜像、代理]
+    E --> F[按官方配方逐个安装 Agent]
     F --> G[登录 / 填写 API Key]
     G --> H[从 Windows Terminal、<br/>快捷方式或 VS Code 启动]
 ```
 
 ## 现在就能试
 
-命令行的体检和 Agent 目录已经可用。需要先安装 [Rust](https://rustup.rs)，然后从源码运行：
+命令行版本已经可以体检、安装、启动和管理 Agent。需要先安装 [Rust](https://rustup.rs)，然后编译：
 
 ```powershell
 git clone https://github.com/elton-coding/wslagent.git
 cd wslagent
-cargo run -p wslagent -- doctor            # 环境体检；加 --network 检测各 Agent 下载地址能否直连
-cargo run -p wslagent -- list              # 列出可安装的 Agent
-cargo run -p wslagent -- show claude-code  # 查看某个 Agent 的安装步骤
+cargo build --release      # 生成 target\release\wslagent.exe
 ```
+
+```powershell
+wslagent doctor                          # 环境体检；加 --network 检测各 Agent 下载地址能否直连
+wslagent list                            # 列出可安装的 Agent，以及装在哪个环境
+wslagent install                         # 从列表里选择要安装的 Agent（输入编号，如 1,3,5）
+wslagent install claude-code codex       # 或直接指定，可以写多个
+wslagent run claude-code                 # 在 ~/workspace 中启动 Agent
+wslagent run claude-code -- --version    # -- 之后的参数原样传给 Agent
+wslagent env shell                       # 打开 Linux 终端
+```
+
+### 环境
+
+一个**环境**就是一个由 WSLAgent 管理的 WSL 实例（名为 `wslagent-<环境名>`）。默认所有 Agent 都装进 `default` 环境，共用 `~/workspace`；想把某个 Agent 隔离开，就放进另一个环境：
+
+```powershell
+wslagent install openclaw --env assistant --isolation strict   # 新建 assistant 环境，严格隔离
+wslagent env list                                              # 查看所有环境和其中的 Agent
+wslagent uninstall codex                                       # 从环境中卸载 Agent（--purge 同时删除配置）
+wslagent env remove assistant                                  # 删除整个环境（无法恢复）
+```
+
+安装前会列出全部步骤和命令等你确认；`--dry-run` 只看步骤不执行。安装中断后重新运行同一条命令，已完成的部分会自动跳过。
+
+### 代理
+
+如果 Windows 上需要代理才能访问外网，用 `--proxy` 让环境里的软件源、Agent 安装脚本和 Agent 本身都走代理。代理设置会记在环境里，之后往同一环境装 Agent 时自动沿用；`--proxy none` 取消：
+
+```powershell
+wslagent install claude-code codex --proxy http://127.0.0.1:10808
+```
+
+WSL 使用镜像网络模式（`.wslconfig` 中 `networkingMode=mirrored`）时，环境里的 `127.0.0.1` 就是 Windows 本机，可以直接填 Windows 上代理软件的本地端口。
 
 ## 快速开始（规划中）
 
-**图形界面**：从 [Releases](../../releases) 下载安装包，打开后按向导操作。
+**图形界面**：从 [Releases](../../releases) 下载安装包，打开后勾选想用的 Agent，按向导操作。
 
-**命令行**：
-
-```powershell
-winget install WSLAgent          # 上架后可用
-wslagent doctor                  # 环境体检
-wslagent install claude-code     # 安装 Agent（默认 Ubuntu LTS、标准隔离）
-wslagent run claude-code         # 启动
-```
-
-更多选项：
-
-```powershell
-wslagent install qwen-code --distro debian-12 --isolation strict --mirror tuna
-wslagent snapshot claude-code
-wslagent list
-wslagent update --all
-wslagent remove codex
-```
+**命令行**：`winget install WSLAgent`（上架后可用）。
 
 ## 系统要求
 
@@ -149,7 +164,7 @@ wslagent remove codex
 <details>
 <summary><b>会影响我已经装好的 WSL 发行版吗？</b></summary>
 
-不会。WSLAgent 为每个 Agent 创建名为 `wslagent-<agent>` 的独立实例，不修改你已有的发行版。
+不会。WSLAgent 只使用自己创建的、名为 `wslagent-<环境名>` 的 WSL 实例，不修改你已有的发行版。
 </details>
 
 <details>
@@ -161,7 +176,13 @@ wslagent remove codex
 <details>
 <summary><b>不需要了，怎么彻底删除？</b></summary>
 
-在界面中卸载对应 Agent，或运行 `wslagent remove <agent>`。整个 Linux 实例会被删除，不留残余。
+只卸载某个 Agent：`wslagent uninstall <agent>`。整个环境都不要了：`wslagent env remove <环境名>`，对应的 Linux 实例会被删除，不留残余。
+</details>
+
+<details>
+<summary><b>Windows 能上网，环境里装依赖却一直超时？</b></summary>
+
+常见原因是 Windows 上的代理软件开了 TUN（虚拟网卡）模式，而 WSL 的镜像网络把这块虚拟网卡也当成了默认路由，导致环境里的连接能建立却收不到数据。最简单的解决办法是让环境直接走代理软件的本地端口：`wslagent install <agent> --proxy http://127.0.0.1:<端口>`。端口可以在代理软件的设置里找到（例如 v2rayN 默认是 10808）。
 </details>
 
 <details>

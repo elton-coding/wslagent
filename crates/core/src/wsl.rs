@@ -130,10 +130,36 @@ mod imp {
             Err(_) => Vec::new(),
         }
     }
+
+    pub fn exists(name: &str) -> bool {
+        list().iter().any(|d| d.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Run `wsl.exe` attached to the current console (output streams live,
+    /// interactive programs work).
+    pub fn run_inherited(args: &[String]) -> std::io::Result<std::process::ExitStatus> {
+        Command::new("wsl.exe")
+            .args(args)
+            .env("WSL_UTF8", "1")
+            .status()
+    }
+
+    /// Run `wsl.exe` silently and report whether it succeeded.
+    pub fn run_quiet(args: &[String]) -> std::io::Result<bool> {
+        use std::process::Stdio;
+        Ok(Command::new("wsl.exe")
+            .args(args)
+            .env("WSL_UTF8", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?
+            .success())
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{list, run, version};
+pub use imp::{exists, list, run, run_inherited, run_quiet, version};
 
 #[cfg(test)]
 mod tests {
