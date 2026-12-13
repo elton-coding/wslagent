@@ -2,7 +2,6 @@
 
 use crate::manage::{confirm, confirmed};
 use anyhow::{Context, Result};
-use std::io::IsTerminal;
 use std::process::ExitCode;
 use wslagent_core::preflight::{self, SetupAction};
 use wslagent_core::{sys, wsl};
@@ -72,7 +71,8 @@ fn finish(yes: bool) -> Result<ExitCode> {
     }
     println!("\n还需要重启电脑，新启用的 Windows 功能才会生效。");
     if let Ok(exe) = std::env::current_exe() {
-        let command = format!("\"{}\" setup", exe.display());
+        // No arguments: guided mode, which continues with setup and then agents.
+        let command = format!("\"{}\"", exe.display());
         match sys::register_run_once(RUN_ONCE_NAME, &command) {
             Ok(()) => println!("重启并登录后，WSLAgent 会自动打开，继续完成设置。"),
             Err(e) => {
@@ -80,7 +80,7 @@ fn finish(yes: bool) -> Result<ExitCode> {
             }
         }
     }
-    if !yes && std::io::stdin().is_terminal() && confirm("现在重启吗？", false)? {
+    if !yes && crate::manage::interactive() && confirm("现在重启吗？", false)? {
         std::process::Command::new("shutdown.exe")
             .args(["/r", "/t", "5", "/c", "WSLAgent：重启以完成 WSL2 设置"])
             .status()

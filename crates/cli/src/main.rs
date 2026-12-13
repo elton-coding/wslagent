@@ -5,14 +5,17 @@ use std::process::ExitCode;
 use wslagent_core::preflight::{self, Status};
 use wslagent_core::recipe::{self, Recipe};
 
+mod keys;
 mod manage;
 mod setup;
+mod wizard;
 
 #[derive(Parser)]
 #[command(
     name = "wslagent",
     version,
-    about = "在 Windows 上一键搭建 WSL2 环境，安装并管理 Linux 版 AI Agent"
+    about = "在 Windows 上一键搭建 WSL2 环境，安装并管理 Linux 版 AI Agent",
+    long_about = "在 Windows 上一键搭建 WSL2 环境，安装并管理 Linux 版 AI Agent。\n\n不带参数运行（或双击 wslagent.exe）进入引导模式。"
 )]
 struct Cli {
     /// 配方目录（默认依次查找 $WSLAGENT_RECIPES、程序所在目录下的 recipes/，都没有时使用内置配方）
@@ -20,7 +23,7 @@ struct Cli {
     recipes: Option<PathBuf>,
 
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -71,24 +74,45 @@ enum Command {
         #[arg(last = true)]
         args: Vec<String>,
     },
+    /// 用 VS Code 打开环境里的 ~/workspace（需要 VS Code 和它的 WSL 扩展）
+    Code {
+        /// 环境名
+        #[arg(long, default_value = wslagent_core::provision::DEFAULT_ENV)]
+        env: String,
+        /// 要打开的 Linux 路径 [默认: ~/workspace]
+        path: Option<String>,
+    },
     /// 管理环境（每个环境是一个独立的 WSL 实例）
     Env {
         #[command(subcommand)]
         command: manage::EnvCommand,
     },
+    /// 管理 API Key（保存在 Windows 凭据管理器，启动 Agent 时自动传入）
+    Key {
+        #[command(subcommand)]
+        command: keys::KeyCommand,
+    },
+    /// 重新生成开始菜单快捷方式和 Windows Terminal 配置（安装、卸载后会自动更新）
+    Shortcuts,
     /// 校验配方文件（供配方贡献者和 CI 使用）
     Validate,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli) {
+    let code = match run(cli) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("错误：{e:#}");
             ExitCode::from(2)
         }
+    };
+    // Started by double-click: keep the window open so the output can be read.
+    #[cfg(windows)]
+    if wslagent_core::sys::owns_console() {
+        let _ = manage::prompt("\n按回车键关闭窗口……");
     }
+    code
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
@@ -96,7 +120,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
     let recipes = || -> Result<Vec<Recipe>> {
         recipe::load(&source).with_context(|| format!("无法加载配方（{source}）"))
     };
-    match &cli.command {
+    let Some(command) = &cli.command else {
+        if !manage::interactive() {
+            bail!("请指定子命令，运行 wslagent --help 查看用法");
+        }
+        return wizard::run(&recipes()?);
+    };
+    match command {
         Command::Doctor { network, json } => {
             let hosts = if *network {
                 network_hosts(&recipes()?)
@@ -112,12 +142,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Update(args) => manage::update(&recipes()?, args),
         Command::Uninstall(args) => manage::uninstall(&recipes()?, args),
         Command::Run { id, env, args } => manage::run(&recipes()?, id, env.as_deref(), args),
-        Command::Env { command } => manage::env(command),
+        Command::Code { env, path } => manage::code(env, path.as_deref()),
+        Command::Env { command } => manage::env(&recipes()?, command),
+        Command::Key { command } => keys::key(&recipes()?, command),
+        Command::Shortcuts => {
+            manage::refresh_launchers(&recipes()?);
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Validate => validate(&source),
     }
 }
 
-fn network_hosts(recipes: &[Recipe]) -> Vec<String> {
+pub(crate) fn network_hosts(recipes: &[Recipe]) -> Vec<String> {
     let mut hosts: Vec<String> = recipes
         .iter()
         .filter(|r| r.is_listed_by_default())
@@ -129,7 +165,7 @@ fn network_hosts(recipes: &[Recipe]) -> Vec<String> {
     hosts
 }
 
-fn doctor(network_hosts: Vec<String>, network: bool, json: bool) -> Result<ExitCode> {
+pub(crate) fn doctor(network_hosts: Vec<String>, network: bool, json: bool) -> Result<ExitCode> {
     if !json {
         println!("WSLAgent 环境体检\n");
     }

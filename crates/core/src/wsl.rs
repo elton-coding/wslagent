@@ -144,6 +144,19 @@ mod imp {
             .status()
     }
 
+    /// Like [`run_inherited`], with extra environment variables for wsl.exe
+    /// (combine with `WSLENV` to pass them into Linux).
+    pub fn run_inherited_env(
+        args: &[String],
+        vars: &[(String, String)],
+    ) -> std::io::Result<std::process::ExitStatus> {
+        Command::new("wsl.exe")
+            .args(args)
+            .env("WSL_UTF8", "1")
+            .envs(vars.iter().map(|(k, v)| (k, v)))
+            .status()
+    }
+
     /// Run `wsl.exe` silently and report whether it succeeded.
     pub fn run_quiet(args: &[String]) -> std::io::Result<bool> {
         use std::process::Stdio;
@@ -159,7 +172,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{exists, list, run, run_inherited, run_quiet, version};
+pub use imp::{exists, list, run, run_inherited, run_inherited_env, run_quiet, version};
 
 #[cfg(test)]
 mod tests {

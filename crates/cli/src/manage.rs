@@ -5,11 +5,14 @@ use crate::{display_width, pad};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use wslagent_core::preflight::{self, Check, Status};
-use wslagent_core::provision::{self, Action, DEFAULT_ENV, EnvRecord, Event, Isolation, Phase};
+use wslagent_core::provision::{
+    self, Action, DEFAULT_ENV, EnvRecord, Event, Isolation, Mirror, Phase,
+};
 use wslagent_core::recipe::{Recipe, RecipeStatus};
+use wslagent_core::snapshot::{self, Snapshot};
 use wslagent_core::wsl;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -54,6 +57,9 @@ pub struct InstallArgs {
     /// 环境内联网使用的代理，例如 http://127.0.0.1:10808；none 表示不用代理 [已有环境默认沿用原设置]
     #[arg(long, value_name = "URL")]
     pub proxy: Option<String>,
+    /// 国内下载镜像（apt 软件源、Node.js 和 npm）：tuna、ustc、aliyun；none 表示用官方源 [已有环境默认沿用原设置]
+    #[arg(long, value_name = "镜像")]
+    pub mirror: Option<String>,
     /// 从网络下载发行版，而不是从 Microsoft Store
     #[arg(long)]
     pub web_download: bool,
@@ -114,6 +120,54 @@ pub enum EnvCommand {
         #[arg(long, default_value = DEFAULT_ENV)]
         env: String,
     },
+    /// 把 Windows 上的文件夹共享到环境的 ~/workspace/<名字>；不写文件夹则列出已共享的
+    Share {
+        /// Windows 文件夹，例如 D:\code\my-project
+        path: Option<PathBuf>,
+        /// 在 ~/workspace 下的名字 [默认: 文件夹名]
+        #[arg(long)]
+        name: Option<String>,
+        /// 环境名
+        #[arg(long, default_value = DEFAULT_ENV)]
+        env: String,
+    },
+    /// 取消共享（只断开挂载，不会删除 Windows 上的文件）
+    Unshare {
+        /// 共享的名字（见 wslagent env share）
+        name: String,
+        /// 环境名
+        #[arg(long, default_value = DEFAULT_ENV)]
+        env: String,
+    },
+    /// 给环境拍快照（保存整个 Linux 系统，之后可以恢复到这个状态）
+    Snapshot {
+        /// 快照名 [默认: 当前日期时间]
+        #[arg(long)]
+        name: Option<String>,
+        /// 环境名
+        #[arg(long, default_value = DEFAULT_ENV)]
+        env: String,
+    },
+    /// 列出环境的快照
+    Snapshots {
+        /// 环境名
+        #[arg(long, default_value = DEFAULT_ENV)]
+        env: String,
+        /// 删除这个快照
+        #[arg(long, value_name = "快照名")]
+        delete: Option<String>,
+    },
+    /// 把环境恢复到某个快照（快照之后的改动都会丢失；环境已删除也能恢复）
+    Restore {
+        /// 快照名（见 wslagent env snapshots）
+        snapshot: String,
+        /// 环境名
+        #[arg(long, default_value = DEFAULT_ENV)]
+        env: String,
+        /// 不询问，直接恢复
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// 删除环境，连同其中的所有 Agent 和文件（无法恢复）
     Remove {
         /// 环境名
@@ -131,11 +185,20 @@ fn find_recipe<'a>(recipes: &'a [Recipe], id: &str) -> Result<&'a Recipe> {
     })
 }
 
+/// Whether we can ask the user questions: stdin is a terminal, or
+/// `WSLAGENT_INTERACTIVE=1` (lets scripts and tests answer through a pipe).
+pub(crate) fn interactive() -> bool {
+    std::io::stdin().is_terminal()
+        || std::env::var_os("WSLAGENT_INTERACTIVE").is_some_and(|v| v == "1")
+}
+
 pub(crate) fn prompt(question: &str) -> Result<String> {
     print!("{question}");
     std::io::stdout().flush()?;
     let mut line = String::new();
-    std::io::stdin().read_line(&mut line)?;
+    if std::io::stdin().read_line(&mut line)? == 0 {
+        bail!("输入已结束");
+    }
     Ok(line.trim().to_owned())
 }
 
@@ -154,7 +217,7 @@ pub(crate) fn confirmed(yes: bool, question: &str, default_yes: bool) -> Result<
     if yes {
         return Ok(true);
     }
-    if !std::io::stdin().is_terminal() {
+    if !interactive() {
         bail!("当前不是交互式终端，请加 --yes 确认执行");
     }
     let ok = confirm(question, default_yes)?;
@@ -179,7 +242,7 @@ fn check_env_name(name: &str) -> Result<()> {
 }
 
 /// `none` → no proxy; anything else must be a valid proxy URL.
-fn parse_proxy_arg(arg: &str) -> Result<Option<String>> {
+pub(crate) fn parse_proxy_arg(arg: &str) -> Result<Option<String>> {
     if arg == "none" {
         return Ok(None);
     }
@@ -196,6 +259,36 @@ pub(crate) fn env_flag(env: &str) -> String {
     } else {
         format!(" --env {env}")
     }
+}
+
+/// Regenerate the Windows Terminal profiles and Start menu shortcuts from
+/// the installed agents. Prints one line; failures never fail the command.
+pub(crate) fn refresh_launchers(recipes: &[Recipe]) {
+    #[cfg(windows)]
+    {
+        use wslagent_core::integrate;
+        // With stored API keys, launchers go through `wslagent run` to receive them.
+        let exe = (!wslagent_core::secrets::list().is_empty())
+            .then(|| std::env::current_exe().ok())
+            .flatten();
+        let launchers = integrate::launchers(&live_envs(), recipes, exe.as_deref());
+        let report = integrate::sync(&launchers);
+        if launchers.is_empty() {
+            return;
+        }
+        let mut places = Vec::new();
+        if report.start_menu {
+            places.push("开始菜单（WSLAgent 文件夹）");
+        }
+        if report.terminal {
+            places.push("Windows Terminal 的下拉菜单");
+        }
+        if !places.is_empty() {
+            println!("已在{}中添加 Agent 的快捷启动项。", places.join("和"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = recipes;
 }
 
 /// Recorded environments whose WSL instance still exists.
@@ -215,8 +308,8 @@ pub fn live_envs() -> Vec<EnvRecord> {
 }
 
 /// Let the user pick agents from a numbered list.
-fn pick_agents(recipes: &[Recipe], installed: &[String]) -> Result<Vec<String>> {
-    if !std::io::stdin().is_terminal() {
+pub(crate) fn pick_agents(recipes: &[Recipe], installed: &[String]) -> Result<Vec<String>> {
+    if !interactive() {
         bail!("请指定要安装的 Agent，例如：wslagent install claude-code codex");
     }
     let choices: Vec<&Recipe> = recipes
@@ -351,10 +444,15 @@ pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
         Some(arg) => parse_proxy_arg(arg)?,
         None => record.as_ref().and_then(|r| r.proxy.clone()),
     };
+    let mirror = match args.mirror.as_deref() {
+        Some("none") => None,
+        Some(name) => Some(name.parse::<Mirror>().map_err(anyhow::Error::msg)?),
+        None => record.as_ref().and_then(|r| r.mirror),
+    };
     if exists && args.distro.is_some() {
         println!("注意：环境 {} 已存在，忽略 --distro。", args.env);
     }
-    let interactive_terminal = std::io::stdin().is_terminal();
+    let interactive_terminal = interactive();
     let opts = provision::Options {
         env: args.env.clone(),
         distro: match (&record, &args.distro) {
@@ -377,6 +475,7 @@ pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
         include_interactive: !args.skip_onboard && interactive_terminal,
         reinstall: args.reinstall,
         proxy,
+        mirror,
     };
     let plan = provision::plan(&selected, &opts, exists)?;
     let names: Vec<&str> = selected.iter().map(|r| r.name.as_str()).collect();
@@ -396,6 +495,10 @@ pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
     println!("  用户：  {}", plan.user);
     println!("  隔离：  {}", plan.isolation.label());
     println!("  代理：  {}", plan.proxy.as_deref().unwrap_or("不使用"));
+    println!(
+        "  镜像：  {}",
+        plan.mirror.map_or("不使用（官方源）", Mirror::label)
+    );
     println!("\n将依次执行：");
     for (i, step) in plan.steps.iter().enumerate() {
         println!("  {:>2}. {}", i + 1, step.title);
@@ -443,6 +546,7 @@ pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
             step,
             reason,
         } => println!("\n[{}/{total}] {}：{reason}", index + 1, step.title),
+        Event::Note(note) => println!("  {note}"),
     });
     if let Err(e) = result {
         eprintln!("\n安装没有完成：{e}");
@@ -458,6 +562,7 @@ pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
         &plan,
     ))
     .context("安装已完成，但保存安装记录失败")?;
+    refresh_launchers(recipes);
 
     let env_flag = env_flag(&plan.env);
     let shell_env = if plan.env == DEFAULT_ENV {
@@ -552,13 +657,33 @@ pub fn run(
     let record = resolve_env(&recipe.id, env)?;
     ensure_instance(&record)?;
     let script = provision::launch_script(recipe, agent_args);
-    let status = wsl::run_inherited(&provision::shell_args(
-        &record.instance,
-        Some(&record.user),
-        &script,
-    ))
-    .context("无法启动 wsl.exe")?;
+    let args = provision::shell_args(&record.instance, Some(&record.user), &script);
+    let status = wsl::run_inherited_env(&args, &stored_keys()).context("无法启动 wsl.exe")?;
     Ok(exit_code(status))
+}
+
+/// API keys from Credential Manager plus the `WSLENV` entry that passes them
+/// into Linux. Empty when none are stored.
+fn stored_keys() -> Vec<(String, String)> {
+    #[cfg(windows)]
+    {
+        use wslagent_core::secrets;
+        let mut vars: Vec<(String, String)> = secrets::list()
+            .into_iter()
+            .filter_map(|name| Some((name.clone(), secrets::get(&name)?)))
+            .collect();
+        if !vars.is_empty() {
+            let names: Vec<String> = vars.iter().map(|(n, _)| n.clone()).collect();
+            let existing = std::env::var("WSLENV").ok();
+            vars.push((
+                "WSLENV".to_owned(),
+                secrets::wslenv(existing.as_deref(), &names),
+            ));
+        }
+        vars
+    }
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 pub fn update(recipes: &[Recipe], args: &UpdateArgs) -> Result<ExitCode> {
@@ -672,6 +797,7 @@ pub fn uninstall(recipes: &[Recipe], args: &UninstallArgs) -> Result<ExitCode> {
         }
         println!("已卸载 {}。", recipe.name);
     }
+    refresh_launchers(recipes);
     Ok(if failed {
         ExitCode::FAILURE
     } else {
@@ -679,16 +805,29 @@ pub fn uninstall(recipes: &[Recipe], args: &UninstallArgs) -> Result<ExitCode> {
     })
 }
 
-pub fn env(command: &EnvCommand) -> Result<ExitCode> {
+pub fn env(recipes: &[Recipe], command: &EnvCommand) -> Result<ExitCode> {
     match command {
         EnvCommand::List => env_list(),
         EnvCommand::Shell { name } => env_shell(name),
         EnvCommand::Proxy { url, env } => env_proxy(env, url.as_deref()),
-        EnvCommand::Remove { name, yes } => env_remove(name, *yes),
+        EnvCommand::Share { path, name, env } => env_share(env, path.as_deref(), name.as_deref()),
+        EnvCommand::Unshare { name, env } => env_unshare(env, name),
+        EnvCommand::Snapshot { name, env } => env_snapshot(env, name.as_deref()),
+        EnvCommand::Snapshots { env, delete } => env_snapshots(env, delete.as_deref()),
+        EnvCommand::Restore { snapshot, env, yes } => {
+            let code = env_restore(env, snapshot, *yes)?;
+            refresh_launchers(recipes);
+            Ok(code)
+        }
+        EnvCommand::Remove { name, yes } => {
+            let code = env_remove(name, *yes)?;
+            refresh_launchers(recipes);
+            Ok(code)
+        }
     }
 }
 
-fn env_list() -> Result<ExitCode> {
+pub(crate) fn env_list() -> Result<ExitCode> {
     require_wsl()?;
     let instances = wsl::list();
     let records = provision::list_envs();
@@ -753,7 +892,7 @@ fn env_list() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn env_shell(name: &str) -> Result<ExitCode> {
+pub(crate) fn env_shell(name: &str) -> Result<ExitCode> {
     check_env_name(name)?;
     require_wsl()?;
     let instance = provision::instance_name(name);
@@ -805,6 +944,244 @@ fn env_proxy(name: &str, url: Option<&str>) -> Result<ExitCode> {
         }
         None => println!("已取消环境 {name} 的代理。"),
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `wslagent code`: open the environment in VS Code's WSL remote.
+pub fn code(env: &str, path: Option<&str>) -> Result<ExitCode> {
+    let record = recorded_env(env)?;
+    let home = format!("/home/{}", record.user);
+    let target = match path {
+        Some(p) if p.starts_with('/') => p.to_owned(),
+        Some(p) => format!("{home}/workspace/{}", p.trim_start_matches("~/workspace/")),
+        None => format!("{home}/workspace"),
+    };
+    // `code` is a .cmd script, so it has to go through cmd.exe.
+    let status = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "code", "--remote"])
+        .arg(format!("wsl+{}", record.instance))
+        .arg(&target)
+        .status();
+    match status {
+        Ok(s) if s.success() => {
+            println!("已在 VS Code 中打开 {target}（环境 {env}）。");
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => bail!(
+            "无法启动 VS Code。请先安装 VS Code（https://code.visualstudio.com）和 WSL 扩展（ms-vscode-remote.remote-wsl），并确认 code 命令在 PATH 中"
+        ),
+    }
+}
+
+/// An environment that must have a record (we need its Linux user) and a live instance.
+fn recorded_env(name: &str) -> Result<EnvRecord> {
+    check_env_name(name)?;
+    require_wsl()?;
+    let record = provision::load_env(name).with_context(|| {
+        format!("环境 {name} 不存在或没有安装记录。先运行 wslagent install 安装 Agent")
+    })?;
+    ensure_instance(&record)?;
+    Ok(record)
+}
+
+fn env_share(env: &str, path: Option<&Path>, name: Option<&str>) -> Result<ExitCode> {
+    let mut record = recorded_env(env)?;
+    let Some(path) = path else {
+        if record.shares.is_empty() {
+            println!("环境 {env} 没有共享任何 Windows 文件夹。");
+        } else {
+            for (name, dir) in &record.shares {
+                println!("~/workspace/{name}  ←  {}", dir.display());
+            }
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let dir =
+        std::path::absolute(path).with_context(|| format!("无效的路径 {}", path.display()))?;
+    if !dir.is_dir() {
+        bail!("{} 不是一个存在的文件夹", dir.display());
+    }
+    let source = provision::fstab_source(&dir).with_context(|| {
+        format!(
+            "无法共享 {}：只支持本机磁盘上的文件夹（如 D:\\code），路径中不能有 # $ ` ' \" 等字符",
+            dir.display()
+        )
+    })?;
+    let name = name
+        .map(str::to_owned)
+        .unwrap_or_else(|| provision::default_share_name(&dir));
+    if !provision::is_valid_share_name(&name) {
+        bail!("名字 {name} 不合法：只能包含字母、数字、. _ -，且不能以 . 开头");
+    }
+    let script = provision::share_script(&record.user, &source, &name);
+    let status = wsl::run_inherited(&provision::shell_args(
+        &record.instance,
+        Some("root"),
+        &script,
+    ))
+    .context("无法启动 wsl.exe")?;
+    if !status.success() {
+        bail!("挂载失败");
+    }
+    record.shares.insert(name.clone(), dir.clone());
+    provision::save_env(&record).context("保存环境记录失败")?;
+    println!(
+        "已把 {} 共享到环境 {env} 的 ~/workspace/{name}，重启后自动挂载。\n\
+         Agent 可以读写这个文件夹里的文件；在 Linux 文件系统中操作通常更快，大项目建议 git clone 到 ~/workspace。",
+        dir.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn env_unshare(env: &str, name: &str) -> Result<ExitCode> {
+    let mut record = recorded_env(env)?;
+    if !record.shares.contains_key(name) {
+        let names: Vec<&str> = record.shares.keys().map(String::as_str).collect();
+        bail!(
+            "环境 {env} 没有名为 {name} 的共享。已有：{}",
+            if names.is_empty() {
+                "无".to_owned()
+            } else {
+                names.join(", ")
+            }
+        );
+    }
+    let script = provision::unshare_script(&record.user, name);
+    let status = wsl::run_inherited(&provision::shell_args(
+        &record.instance,
+        Some("root"),
+        &script,
+    ))
+    .context("无法启动 wsl.exe")?;
+    if !status.success() {
+        bail!("取消挂载失败");
+    }
+    record.shares.remove(name);
+    provision::save_env(&record).context("保存环境记录失败")?;
+    println!("已取消共享 ~/workspace/{name}（Windows 上的文件没有改动）。");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+fn env_snapshot(env: &str, name: Option<&str>) -> Result<ExitCode> {
+    let record = recorded_env(env)?;
+    #[cfg(windows)]
+    let default_name = wslagent_core::sys::local_timestamp();
+    #[cfg(not(windows))]
+    let default_name = provision::now_unix().to_string();
+    let name = name.map(str::to_owned).unwrap_or(default_name);
+    if !snapshot::is_valid_name(&name) {
+        bail!("快照名 {name} 不合法：只能包含字母、数字、. _ -");
+    }
+    if snapshot::load(env, &name).is_some() {
+        bail!(
+            "环境 {env} 已有名为 {name} 的快照，请换个名字，或先删除：wslagent env snapshots --delete {name}"
+        );
+    }
+    let snap = Snapshot {
+        name: name.clone(),
+        env: env.to_owned(),
+        created_at_unix: provision::now_unix(),
+        record,
+    };
+    std::fs::create_dir_all(snapshot::dir(env)).context("无法创建快照目录")?;
+    println!("正在给环境 {env} 拍快照 {name}（会先停止环境，可能需要几分钟）……");
+    let status = wsl::run_inherited(&snapshot::export_args(&snap)).context("无法启动 wsl.exe")?;
+    if !status.success() {
+        let _ = std::fs::remove_file(snap.disk());
+        bail!("导出失败");
+    }
+    snapshot::save(&snap).context("保存快照信息失败")?;
+    println!(
+        "✔ 已保存快照 {name}（{}）：{}\n恢复：wslagent env restore {name}{}",
+        gib(snap.size()),
+        snap.disk().display(),
+        env_flag(env)
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn env_snapshots(env: &str, delete: Option<&str>) -> Result<ExitCode> {
+    check_env_name(env)?;
+    if let Some(name) = delete {
+        let snap = snapshot::load(env, name)
+            .with_context(|| format!("环境 {env} 没有名为 {name} 的快照"))?;
+        snapshot::delete(&snap).context("删除快照失败")?;
+        println!("已删除快照 {name}。");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let snaps = snapshot::list(env);
+    if snaps.is_empty() {
+        println!(
+            "环境 {env} 还没有快照。拍一个：wslagent env snapshot{}",
+            env_flag(env)
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    let header: Vec<String> = ["快照", "大小", "Agent"].map(String::from).to_vec();
+    let rows: Vec<Vec<String>> = snaps
+        .iter()
+        .map(|s| {
+            let agents: Vec<&str> = s.record.agents.keys().map(String::as_str).collect();
+            vec![s.name.clone(), gib(s.size()), agents.join(", ")]
+        })
+        .collect();
+    crate::print_table(&header, &rows);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn env_restore(env: &str, name: &str, yes: bool) -> Result<ExitCode> {
+    check_env_name(env)?;
+    require_wsl()?;
+    let snap = snapshot::load(env, name)
+        .filter(|s| s.disk().is_file())
+        .with_context(|| {
+            format!(
+                "环境 {env} 没有名为 {name} 的快照，可用 wslagent env snapshots{} 查看",
+                env_flag(env)
+            )
+        })?;
+    let instance = &snap.record.instance;
+    let exists = wsl::exists(instance);
+    if exists {
+        println!(
+            "将把环境 {env} 恢复到快照 {name}。快照之后的所有改动（包括 ~/workspace 里的文件）都会丢失。"
+        );
+        if !confirmed(yes, "确定恢复吗？", false)? {
+            return Ok(ExitCode::SUCCESS);
+        }
+        let status = wsl::run_inherited(&["--unregister".to_owned(), instance.clone()])
+            .context("无法启动 wsl.exe")?;
+        if !status.success() {
+            bail!("wsl --unregister {instance} 失败");
+        }
+    } else {
+        println!("环境 {env} 当前不存在，将从快照 {name} 重新创建。");
+    }
+    std::fs::create_dir_all(&snap.record.location)
+        .with_context(|| format!("无法创建目录 {}", snap.record.location.display()))?;
+    let status = wsl::run_inherited(&snapshot::import_args(&snap)).context("无法启动 wsl.exe")?;
+    if !status.success() {
+        bail!(
+            "导入失败。快照文件没有改动，可以重新运行 wslagent env restore {name}{}",
+            env_flag(env)
+        );
+    }
+    let status = wsl::run_inherited(&[
+        "--manage".to_owned(),
+        instance.clone(),
+        "--set-default-user".to_owned(),
+        snap.record.user.clone(),
+    ])
+    .context("无法启动 wsl.exe")?;
+    if !status.success() {
+        eprintln!("注意：设置默认用户失败，打开终端时可能以 root 登录。");
+    }
+    provision::save_env(&snap.record).context("保存环境记录失败")?;
+    println!("✔ 已把环境 {env} 恢复到快照 {name}。");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -919,6 +1296,15 @@ fn env_remove(name: &str, yes: bool) -> Result<ExitCode> {
     provision::cleanup_location(&location);
     provision::delete_env(name);
     println!("已删除环境 {name}。");
+    let snaps = snapshot::list(name);
+    if !snaps.is_empty() {
+        println!(
+            "它的 {} 个快照仍然保留，可以用 wslagent env restore <快照名>{} 恢复；不需要的话用 wslagent env snapshots{} --delete <快照名> 删除。",
+            snaps.len(),
+            env_flag(name),
+            env_flag(name)
+        );
+    }
     Ok(ExitCode::SUCCESS)
 }
 

@@ -152,3 +152,63 @@ pub fn register_run_once(name: &str, command: &str) -> std::io::Result<()> {
         .and_then(|key| key.set_string(name, command))
         .map_err(std::io::Error::other)
 }
+
+/// The console window belongs to this process alone, i.e. it was started by
+/// double-clicking in Explorer rather than from a terminal. The window will
+/// close as soon as the process exits.
+pub fn owns_console() -> bool {
+    use windows_sys::Win32::System::Console::GetConsoleProcessList;
+    let mut ids = [0u32; 4];
+    // SAFETY: the buffer is valid for `ids.len()` process ids.
+    let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
+    count == 1
+}
+
+/// Local date and time as `YYYYMMDD-HHMMSS`, for default snapshot names.
+pub fn local_timestamp() -> String {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    // SAFETY: GetLocalTime only writes the SYSTEMTIME it is given.
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}
+
+/// Read a line from the console without echoing it (for API keys). Falls
+/// back to a normal read when stdin is not a console.
+pub fn read_secret_line() -> std::io::Result<String> {
+    use windows_sys::Win32::System::Console::{
+        ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
+    };
+    // SAFETY: plain console API calls on the process's own stdin handle.
+    let (handle, mode) = unsafe {
+        let handle = GetStdHandle(STD_INPUT_HANDLE);
+        let mut mode = 0;
+        let is_console = GetConsoleMode(handle, &mut mode) != 0;
+        if is_console {
+            SetConsoleMode(handle, mode & !ENABLE_ECHO_INPUT);
+        }
+        (handle, is_console.then_some(mode))
+    };
+    let mut line = String::new();
+    let result = std::io::stdin().read_line(&mut line);
+    if let Some(mode) = mode {
+        // SAFETY: restores the mode read above.
+        unsafe { SetConsoleMode(handle, mode) };
+        println!();
+    }
+    result.map(|_| line.trim().to_owned())
+}
+
+/// The user's Windows locale, e.g. `zh-CN`.
+pub fn locale_name() -> Option<String> {
+    windows_registry::CURRENT_USER
+        .open(r"Control Panel\International")
+        .and_then(|key| key.get_string("LocaleName"))
+        .ok()
+}

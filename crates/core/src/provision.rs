@@ -133,6 +133,106 @@ pub struct Options {
     /// Proxy for everything inside the environment (package managers,
     /// installers and the agents themselves), e.g. `http://127.0.0.1:10808`.
     pub proxy: Option<String>,
+    /// Download mirror for apt, Node.js and npm (for networks in mainland China).
+    pub mirror: Option<Mirror>,
+}
+
+/// Download mirrors in mainland China. Used for apt (Ubuntu / Debian),
+/// Node.js downloads and the npm registry; agent installers still download
+/// from their official sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mirror {
+    /// 清华大学 TUNA
+    Tuna,
+    /// 中国科学技术大学
+    Ustc,
+    /// 阿里云
+    Aliyun,
+}
+
+impl Mirror {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mirror::Tuna => "tuna",
+            Mirror::Ustc => "ustc",
+            Mirror::Aliyun => "aliyun",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mirror::Tuna => "清华大学 TUNA 镜像",
+            Mirror::Ustc => "中科大镜像",
+            Mirror::Aliyun => "阿里云镜像",
+        }
+    }
+
+    /// Base URL under which `ubuntu/`, `debian/` etc. live.
+    pub fn apt_base(self) -> &'static str {
+        match self {
+            Mirror::Tuna => "https://mirrors.tuna.tsinghua.edu.cn",
+            Mirror::Ustc => "https://mirrors.ustc.edu.cn",
+            Mirror::Aliyun => "https://mirrors.aliyun.com",
+        }
+    }
+
+    /// Mirror of `https://nodejs.org/dist` (same layout, incl. index.tab and SHASUMS256.txt).
+    pub fn node_dist(self) -> &'static str {
+        match self {
+            Mirror::Tuna => "https://mirrors.tuna.tsinghua.edu.cn/nodejs-release",
+            Mirror::Ustc | Mirror::Aliyun => "https://npmmirror.com/mirrors/node",
+        }
+    }
+}
+
+/// npm registry used with any [`Mirror`].
+pub const NPM_MIRROR: &str = "https://registry.npmmirror.com";
+
+impl fmt::Display for Mirror {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Mirror {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "tuna" => Ok(Mirror::Tuna),
+            "ustc" => Ok(Mirror::Ustc),
+            "aliyun" => Ok(Mirror::Aliyun),
+            other => Err(format!("未知的镜像 {other}，可选 tuna、ustc、aliyun")),
+        }
+    }
+}
+
+/// apt source files WSLAgent may rewrite (a `.wslagent-orig` backup is kept).
+const APT_SOURCES: &str = "/etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list";
+
+/// Root script that points apt at `mirror`, or with `None` restores the
+/// original sources if WSLAgent changed them. Other package managers are
+/// left alone.
+pub fn mirror_script(mirror: Option<Mirror>) -> String {
+    match mirror {
+        Some(m) => format!(
+            r#"set -e
+for f in {APT_SOURCES}; do
+  [ -f "$f" ] || continue
+  [ -f "$f.wslagent-orig" ] || cp "$f" "$f.wslagent-orig"
+  sed -E 's#https?://(archive|security|ports)\.ubuntu\.com/ubuntu(-ports)?/?#{base}/ubuntu\2/#g; s#https?://(deb|security)\.debian\.org/debian(-security)?/?#{base}/debian\2/#g' "$f.wslagent-orig" > "$f"
+done
+"#,
+            base = m.apt_base()
+        ),
+        None => format!(
+            r#"for f in {APT_SOURCES}; do
+  if [ -f "$f.wslagent-orig" ]; then mv -f "$f.wslagent-orig" "$f"; fi
+done
+true
+"#
+        ),
+    }
 }
 
 /// Where the environment's proxy settings live; sourced by every login shell.
@@ -156,6 +256,111 @@ pub fn proxy_setup_script(proxy: Option<&str>) -> String {
         Some(url) => proxy_script(url),
         None => format!("rm -f {PROXY_PROFILE}\n"),
     }
+}
+
+/// Share names become directory names under `~/workspace`.
+pub fn is_valid_share_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// Default share name for a Windows folder: its last path component,
+/// reduced to the characters [`is_valid_share_name`] allows.
+pub fn default_share_name(windows_path: &Path) -> String {
+    let base = windows_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches(['-', '.'])
+        .to_owned();
+    if name.is_empty() {
+        "windows".to_owned()
+    } else {
+        name
+    }
+}
+
+/// `C:\Users\me\My Code` → `C:/Users/me/My\040Code` for the fstab source field.
+/// `None` unless it is an absolute drive path.
+pub fn fstab_source(windows_path: &Path) -> Option<String> {
+    let s = windows_path.to_str()?.trim_end_matches(['\\', '/']);
+    let b = s.as_bytes();
+    if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
+        return None;
+    }
+    let s = if s.len() == 2 {
+        format!("{s}/")
+    } else {
+        s.to_owned()
+    };
+    // Characters bash or fstab would interpret inside the generated line.
+    if s.chars().any(|c| c.is_control() || "#$`\"'".contains(c)) {
+        return None;
+    }
+    Some(
+        s.replace('\\', "/")
+            .replace(' ', "\\040")
+            .replace('\t', "\\011"),
+    )
+}
+
+fn share_marker(name: &str) -> String {
+    format!("# wslagent-share:{name}")
+}
+
+/// [`share_marker`] as a sed regex (dots in names matched literally).
+fn share_marker_regex(name: &str) -> String {
+    share_marker(name).replace('.', "\\.")
+}
+
+/// Root script that mounts a Windows folder at `~user/workspace/<name>` now
+/// and on every boot (an `/etc/fstab` entry, which WSL processes even with
+/// automount disabled).
+pub fn share_script(user: &str, source: &str, name: &str) -> String {
+    let marker = share_marker(name);
+    let pattern = share_marker_regex(name);
+    format!(
+        r#"set -e
+U={user}
+H=$(getent passwd "$U" | cut -d: -f6)
+T="$H/workspace/{name}"
+if mountpoint -q "$T"; then umount "$T"; fi
+sed -i '\#^{pattern}$#,+1d' /etc/fstab
+mkdir -p "$T"
+chown "$U": "$T"
+printf '%s\n%s\n' '{marker}' "{source} $T drvfs metadata,uid=$(id -u "$U"),gid=$(id -g "$U"),noatime 0 0" >> /etc/fstab
+mount "$T"
+echo "已挂载到 $T"
+"#
+    )
+}
+
+/// Root script that unmounts a share and removes its `/etc/fstab` entry.
+pub fn unshare_script(user: &str, name: &str) -> String {
+    let pattern = share_marker_regex(name);
+    format!(
+        r#"set -e
+H=$(getent passwd {user} | cut -d: -f6)
+T="$H/workspace/{name}"
+if mountpoint -q "$T"; then umount "$T"; fi
+sed -i '\#^{pattern}$#,+1d' /etc/fstab
+rmdir "$T" 2>/dev/null || true
+"#
+    )
 }
 
 /// Script that checks HTTPS access to each host from inside the environment,
@@ -226,6 +431,12 @@ pub enum Phase {
 pub enum Action {
     /// Run `wsl.exe` with these arguments.
     Wsl(Vec<String>),
+    /// Create the instance with these `wsl --install` arguments, first trying
+    /// to download the distro image from `mirror` (see [`crate::distro`]).
+    CreateInstance {
+        args: Vec<String>,
+        mirror: Option<Mirror>,
+    },
     /// Run a bash script inside the instance.
     Shell {
         as_root: bool,
@@ -270,6 +481,7 @@ pub struct Plan {
     pub installed_checks: BTreeMap<String, String>,
     pub deferred: Vec<Deferred>,
     pub proxy: Option<String>,
+    pub mirror: Option<Mirror>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -303,10 +515,18 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         if opts.web_download {
             args.push("--web-download".to_owned());
         }
-        steps.push(setup_wsl_step(
-            format!("创建 WSL 实例 {instance}（{}）", opts.distro),
-            args,
-        ));
+        let mut step = setup_wsl_step(format!("创建 WSL 实例 {instance}（{}）", opts.distro), args);
+        if let Some(m) = opts.mirror {
+            let Action::Wsl(args) = step.action else {
+                unreachable!("setup_wsl_step builds a Wsl action")
+            };
+            step.display = format!("（优先从{}下载发行版镜像）{}", m.label(), step.display);
+            step.action = Action::CreateInstance {
+                args,
+                mirror: Some(m),
+            };
+        }
+        steps.push(step);
     }
 
     // Every later step runs in a login shell, which picks the proxy up from PROXY_PROFILE.
@@ -322,6 +542,18 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
             proxy_setup_script(None),
         )),
     }
+    steps.push(match opts.mirror {
+        Some(m) => root_step(
+            "配置软件源镜像",
+            format!("apt 使用{}（{}）", m.label(), m.apt_base()),
+            mirror_script(Some(m)),
+        ),
+        None => root_step(
+            "检查软件源设置",
+            "使用发行版官方软件源".to_owned(),
+            mirror_script(None),
+        ),
+    });
     steps.push(root_step(
         "安装基础依赖",
         format!(
@@ -356,6 +588,15 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         "重启实例，使配置生效".to_owned(),
         vec!["--terminate".to_owned(), instance.clone()],
     ));
+    if opts.isolation != Isolation::Permissive {
+        // The first boot (before /etc/wsl.conf existed) mounted the Windows
+        // drives, leaving empty /mnt/c etc. behind once automount is off.
+        steps.push(root_step(
+            "清理 Windows 磁盘挂载点",
+            "删除 /mnt 下已不再挂载的空盘符目录（如 /mnt/c）".to_owned(),
+            CLEAN_MOUNTS_SCRIPT.to_owned(),
+        ));
+    }
 
     if let Some(major) = node_major {
         steps.push(Step {
@@ -363,11 +604,16 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
             agent: None,
             title: format!("安装 Node.js（≥ {major}）"),
             display: format!(
-                "从 nodejs.org 下载 Node.js LTS 到 {NODE_HOME}，校验 SHA-256；已有合适版本时跳过"
+                "从 {} 下载 Node.js LTS 到 {NODE_HOME}，校验 SHA-256；已有合适版本时跳过",
+                opts.mirror.map_or("nodejs.org", Mirror::node_dist)
             ),
             action: Action::Shell {
                 as_root: false,
-                script: as_user(None, &BTreeMap::new(), &node_install_script(major)),
+                script: as_user(
+                    None,
+                    &BTreeMap::new(),
+                    &node_install_script(major, opts.mirror),
+                ),
                 interactive: false,
             },
             // The script skips the download itself when Node.js is new enough,
@@ -398,6 +644,7 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         installed_checks,
         deferred,
         proxy: opts.proxy.clone(),
+        mirror: opts.mirror,
     })
 }
 
@@ -492,7 +739,12 @@ fn parse_min_major(spec: &str) -> Option<u32> {
 /// against SHASUMS256.txt and unpack it into [`NODE_HOME`]. Then, always,
 /// point global npm packages at `~/.local` (they survive Node upgrades and
 /// land on PATH via `~/.local/bin`) and put Node on PATH in `~/.profile`.
-fn node_install_script(major: u32) -> String {
+fn node_install_script(major: u32, mirror: Option<Mirror>) -> String {
+    let base = mirror.map_or("https://nodejs.org/dist", Mirror::node_dist);
+    let registry = match mirror {
+        Some(_) => format!("npm config set registry {NPM_MIRROR}"),
+        None => "npm config delete registry".to_owned(),
+    };
     format!(
         r#"set -euo pipefail
 case "$(uname -m)" in
@@ -506,18 +758,19 @@ have=${{have#v}}
 if [ -n "$have" ] && [ "${{have%%.*}}" -ge {major} ]; then
   echo "已有 Node.js v$have，跳过下载"
 else
-base=https://nodejs.org/dist
+base={base}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # index.tab 按版本从新到旧排列；第 10 列是 LTS 代号，非 LTS 为 "-"。
 # 先存成文件再查找：awk 找到后提前退出，直接接管道会让 curl 写入失败。
 curl -fsSL -o "$tmp/index.tab" "$base/index.tab"
 ver=$(awk -F'\t' -v min={major} '
-  NR > 1 {{ split(substr($1, 2), p, "."); if (p[1] + 0 < min) next
+  NR > 1 {{ if ($1 ~ /-/) next   # 跳过 alpha / rc 等预发布版本
+           split(substr($1, 2), p, "."); if (p[1] + 0 < min) next
            if ($10 != "-") {{ print $1; found = 1; exit }}
            if (any == "") any = $1 }}
   END {{ if (!found && any != "") print any }}' "$tmp/index.tab")
-if [ -z "$ver" ]; then echo "nodejs.org 上没有找到 ≥ {major} 的 Node.js 版本" >&2; exit 1; fi
+if [ -z "$ver" ]; then echo "$base 上没有找到 ≥ {major} 的 Node.js 版本" >&2; exit 1; fi
 file="node-$ver-linux-$arch.tar.gz"
 echo "下载 Node.js $ver ($file)"
 curl -fsSL -o "$tmp/$file" "$base/$ver/$file"
@@ -533,6 +786,7 @@ mv "$dest.new" "$dest"
 fi
 export PATH="$dest/bin:$PATH"
 npm config set prefix "$HOME/.local"
+{registry}
 line='export PATH="$HOME/.local/bin:$HOME/.local/share/wslagent/node/bin:$PATH"'
 grep -qF "$line" "$HOME/.profile" 2>/dev/null || printf '\n# 由 WSLAgent 添加\n%s\n' "$line" >> "$HOME/.profile"
 echo "Node.js $(node -v)，npm $(npm -v)"
@@ -565,6 +819,14 @@ fn root_step(title: &str, display: String, script: String) -> Step {
         check: None,
     }
 }
+
+/// Remove `/mnt/<drive letter>` directories that are empty and not mounted.
+/// `rmdir` only removes empty directories, so nothing with content is touched.
+const CLEAN_MOUNTS_SCRIPT: &str = r#"for d in /mnt/?; do
+  [ -d "$d" ] || continue
+  mountpoint -q "$d" || rmdir "$d" 2>/dev/null || true
+done
+"#;
 
 /// Base packages plus every selected recipe's required and optional packages
 /// for one package manager, without duplicates.
@@ -798,7 +1060,7 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-fn now_unix() -> u64 {
+pub fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -821,6 +1083,11 @@ pub struct EnvRecord {
     pub wslagent_version: String,
     #[serde(default)]
     pub proxy: Option<String>,
+    /// Windows folders mounted into `~/workspace/<name>`, by name.
+    #[serde(default)]
+    pub shares: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    pub mirror: Option<Mirror>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -863,10 +1130,13 @@ impl EnvRecord {
             agents: BTreeMap::new(),
             wslagent_version: String::new(),
             proxy: None,
+            shares: BTreeMap::new(),
+            mirror: None,
         });
         record.user = plan.user.clone();
         record.isolation = plan.isolation;
         record.proxy = plan.proxy.clone();
+        record.mirror = plan.mirror;
         record.wslagent_version = env!("CARGO_PKG_VERSION").to_owned();
         record
     }
@@ -923,6 +1193,8 @@ pub enum Event<'a> {
         step: &'a Step,
         reason: &'static str,
     },
+    /// Progress worth telling the user about, e.g. falling back from a mirror.
+    Note(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -934,6 +1206,74 @@ pub enum ExecError {
     },
     #[error("步骤“{title}”失败，退出码 {code}")]
     Failed { title: String, code: i32 },
+}
+
+/// Download the distro image from `mirror`, verify it and install it with
+/// `wsl --install --from-file`. `Err` explains why the caller should fall
+/// back to a plain `wsl --install`.
+#[cfg(windows)]
+fn install_from_mirror(
+    plan: &Plan,
+    mirror: Mirror,
+    on_event: &mut impl FnMut(Event<'_>),
+) -> Result<(), String> {
+    use crate::{distro, wsl};
+    use std::process::Command;
+
+    let info = Command::new("curl.exe")
+        .args(["-fsSL", "--max-time", "60", distro::DISTRIBUTION_INFO_URL])
+        .output()
+        .map_err(|e| format!("无法运行 curl.exe：{e}"))?;
+    if !info.status.success() {
+        return Err("无法获取微软的发行版列表".into());
+    }
+    let info = String::from_utf8_lossy(&info.stdout);
+    let image = distro::find_image(&info, &plan.distro)
+        .ok_or_else(|| format!("发行版列表中没有 {}", plan.distro))?;
+    let url = distro::mirror_url(&image.url, mirror)
+        .ok_or_else(|| format!("{} 没有可用的国内镜像", plan.distro))?;
+    let name = url.rsplit('/').next().unwrap_or("distro.wsl").to_owned();
+    let dir = data_dir().join("downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(&name);
+    let verified =
+        |f: &Path| distro::sha256_file(f).is_ok_and(|h| h.eq_ignore_ascii_case(&image.sha256));
+
+    if !(file.is_file() && verified(&file)) {
+        on_event(Event::Note(format!("从{}下载 {name}", mirror.label())));
+        let ok = Command::new("curl.exe")
+            .args(["-fL", "--retry", "3", "--progress-bar", "-o"])
+            .arg(&file)
+            .arg(&url)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            let _ = std::fs::remove_file(&file);
+            return Err("下载失败".into());
+        }
+        if !verified(&file) {
+            let _ = std::fs::remove_file(&file);
+            return Err("文件校验（SHA-256）不一致".into());
+        }
+    }
+    on_event(Event::Note("SHA-256 校验通过，开始安装".into()));
+    let args: Vec<String> = vec![
+        "--install".into(),
+        "--from-file".into(),
+        file.display().to_string(),
+        "--name".into(),
+        plan.instance.clone(),
+        "--location".into(),
+        plan.location.display().to_string(),
+        "--no-launch".into(),
+    ];
+    let ok = wsl::run_inherited(&args).is_ok_and(|s| s.success());
+    if ok {
+        let _ = std::fs::remove_file(&file);
+        Ok(())
+    } else {
+        Err("wsl --install --from-file 失败".into())
+    }
 }
 
 #[cfg(windows)]
@@ -981,6 +1321,17 @@ pub fn execute(plan: &Plan, mut on_event: impl FnMut(Event<'_>)) -> Result<(), E
         on_event(Event::Start { index, total, step });
         let args = match &step.action {
             Action::Wsl(args) => args.clone(),
+            Action::CreateInstance { args, mirror } => {
+                if let Some(m) = mirror {
+                    match install_from_mirror(plan, *m, &mut on_event) {
+                        Ok(()) => continue,
+                        Err(reason) => on_event(Event::Note(format!(
+                            "没有从镜像安装（{reason}），改用 wsl --install 从官方地址下载"
+                        ))),
+                    }
+                }
+                args.clone()
+            }
             Action::Shell {
                 as_root, script, ..
             } => {
@@ -1053,6 +1404,7 @@ verified_at: 2026-12-02
             include_interactive: false,
             reinstall: false,
             proxy: None,
+            mirror: None,
         }
     }
 
@@ -1065,7 +1417,8 @@ verified_at: 2026-12-02
         };
         let p = plan(&[&a], &with_proxy, true).unwrap();
         assert_eq!(p.steps[0].title, "配置网络代理");
-        assert_eq!(p.steps[1].title, "安装基础依赖");
+        assert_eq!(p.steps[1].title, "检查软件源设置");
+        assert_eq!(p.steps[2].title, "安装基础依赖");
         let Action::Shell {
             script, as_root, ..
         } = &p.steps[0].action
@@ -1094,6 +1447,89 @@ verified_at: 2026-12-02
         assert_eq!(ok, ["a.com", "b.com"]);
         assert_eq!(failed, ["c.com"]);
         assert_eq!(parse_network_probe("PROXY \n").0, None);
+    }
+
+    #[test]
+    fn mirror_rewrites_apt_and_node_sources() {
+        let a = recipe("alpha", "bzip2");
+        let p = plan(&[&a], &opts(), true).unwrap();
+        let step = p
+            .steps
+            .iter()
+            .find(|s| s.title == "检查软件源设置")
+            .unwrap();
+        let Action::Shell { script, .. } = &step.action else {
+            panic!("mirror step should be a shell step");
+        };
+        assert!(script.contains("mv -f \"$f.wslagent-orig\" \"$f\""));
+
+        let mut node = recipe("beta", "jq");
+        node.requires.runtime.insert("node".into(), ">=20".into());
+        let tuna = Options {
+            mirror: Some(Mirror::Tuna),
+            ..opts()
+        };
+        let p = plan(&[&node], &tuna, true).unwrap();
+        assert_eq!(p.mirror, Some(Mirror::Tuna));
+        let titles: Vec<&str> = p.steps.iter().map(|s| s.title.as_str()).collect();
+        let at = |t: &str| titles.iter().position(|x| *x == t).unwrap();
+        assert!(at("配置软件源镜像") < at("安装基础依赖"));
+        let Action::Shell { script, .. } = &p.steps[at("配置软件源镜像")].action else {
+            panic!();
+        };
+        assert!(script.contains("#https://mirrors.tuna.tsinghua.edu.cn/ubuntu\\2/#g"));
+        let Action::Shell { script, .. } = &p.steps[at("安装 Node.js（≥ 20）")].action else {
+            panic!();
+        };
+        assert!(script.contains("base=https://mirrors.tuna.tsinghua.edu.cn/nodejs-release"));
+        assert!(script.contains("npm config set registry https://registry.npmmirror.com"));
+        assert!(script.contains("if ($1 ~ /-/) next"));
+        assert_eq!("aliyun".parse::<Mirror>(), Ok(Mirror::Aliyun));
+        assert!("163".parse::<Mirror>().is_err());
+    }
+
+    #[test]
+    fn mirror_makes_instance_creation_try_the_mirror() {
+        let a = recipe("alpha", "bzip2");
+        let tuna = Options {
+            mirror: Some(Mirror::Tuna),
+            ..opts()
+        };
+        let p = plan(&[&a], &tuna, false).unwrap();
+        let Action::CreateInstance { args, mirror } = &p.steps[0].action else {
+            panic!("expected CreateInstance, got {:?}", p.steps[0].action);
+        };
+        assert_eq!(*mirror, Some(Mirror::Tuna));
+        assert_eq!(args[..2], ["--install", "Ubuntu-24.04"]);
+        assert!(p.steps[0].display.contains("清华大学 TUNA 镜像"));
+        let p = plan(&[&a], &opts(), false).unwrap();
+        assert!(matches!(p.steps[0].action, Action::Wsl(_)));
+    }
+
+    #[test]
+    fn share_paths_and_names() {
+        assert_eq!(
+            fstab_source(Path::new(r"C:\Users\me\My Code\")).as_deref(),
+            Some(r"C:/Users/me/My\040Code")
+        );
+        assert_eq!(fstab_source(Path::new("D:")).as_deref(), Some("D:/"));
+        assert_eq!(fstab_source(Path::new(r"relative\dir")), None);
+        assert_eq!(fstab_source(Path::new(r"\\server\share")), None);
+        assert_eq!(fstab_source(Path::new(r"C:\a#b")), None);
+        assert_eq!(fstab_source(Path::new(r"C:\a$b")), None);
+        assert!(unshare_script("alice", "a.b").contains(r"\#^# wslagent-share:a\.b$#"));
+        assert_eq!(
+            default_share_name(Path::new(r"C:\Users\me\My Code")),
+            "My-Code"
+        );
+        assert_eq!(default_share_name(Path::new(r"C:\")), "windows");
+        assert!(is_valid_share_name("my-repo.v2"));
+        assert!(!is_valid_share_name("../x") && !is_valid_share_name(".git"));
+
+        let s = share_script("alice", "C:/code", "code");
+        assert!(s.contains(r"sed -i '\#^# wslagent-share:code$#,+1d' /etc/fstab"));
+        assert!(s.contains("\"C:/code $T drvfs metadata,uid=$(id -u \"$U\")"));
+        assert!(unshare_script("alice", "code").contains("umount \"$T\""));
     }
 
     #[test]
@@ -1131,6 +1567,8 @@ verified_at: 2026-12-02
                 setup,
                 setup,
                 setup,
+                setup,
+                setup,
                 (Phase::Install, Some("alpha")),
                 (Phase::Verify, Some("alpha")),
                 (Phase::Install, Some("beta")),
@@ -1142,6 +1580,14 @@ verified_at: 2026-12-02
         assert_eq!(plan.deferred.len(), 2);
         assert_eq!(plan.deferred[0].command, "alpha onboard");
         assert!(plan.installed_checks.is_empty());
+        assert_eq!(plan.steps[8].title, "清理 Windows 磁盘挂载点");
+
+        let permissive = Options {
+            isolation: Isolation::Permissive,
+            ..opts()
+        };
+        let p = super::plan(&[&a], &permissive, false).unwrap();
+        assert!(p.steps.iter().all(|s| s.title != "清理 Windows 磁盘挂载点"));
     }
 
     #[test]
