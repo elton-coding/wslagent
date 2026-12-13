@@ -9,6 +9,7 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![backend](https://img.shields.io/badge/backend-WSL2-E95420)
 ![license](https://img.shields.io/badge/license-MIT-green)
+![release](https://img.shields.io/github/v/release/elton-coding/wslagent)
 ![status](https://img.shields.io/badge/status-in%20development-orange)
 
 [简体中文](README.md) | English
@@ -16,7 +17,7 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 </div>
 
 > [!NOTE]
-> WSLAgent is in early development; features land according to the [roadmap](#roadmap). Star the repo to follow along, or [contribute an agent recipe](recipes/README.md).
+> The v0.1 CLI is out; the GUI and more land according to the [roadmap](#roadmap). Star the repo to follow along, or [contribute an agent recipe](recipes/README.md).
 
 ## Why run the Linux version of an agent?
 
@@ -52,15 +53,26 @@ Each agent is just a YAML file in [`recipes/`](recipes/). Missing one? [Send a r
 
 Each agent still needs its own account, subscription or API key; WSLAgent only installs and configures it.
 
-## Try it now
+## Quick start
 
-The CLI can already check your machine, install, launch, update and manage agents. It is a single `wslagent.exe` with the agent recipes built in. Once the first version is published you can download it from [Releases](../../releases); for now, build it with [Rust](https://rustup.rs):
+The CLI checks your machine, installs, launches, updates and manages agents. It is a single `wslagent.exe` (about 2 MB) with the agent recipes built in; nothing else to install.
+
+### Download
+
+**Option 1: one PowerShell command** (recommended). Downloads to `%LOCALAPPDATA%\Programs\wslagent` and adds it to your user PATH:
 
 ```powershell
-git clone https://github.com/elton-coding/wslagent.git
-cd wslagent
-cargo build --release      # target\release\wslagent.exe
+$dir = "$env:LOCALAPPDATA\Programs\wslagent"; New-Item -ItemType Directory -Force $dir | Out-Null; Invoke-WebRequest https://github.com/elton-coding/wslagent/releases/latest/download/wslagent.exe -OutFile "$dir\wslagent.exe"; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (";$p;" -notlike "*;$dir;*") { [Environment]::SetEnvironmentVariable('Path', "$p;$dir", 'User') }
 ```
+
+Open a **new terminal** afterwards so the PATH change applies.
+
+**Option 2: manual download.** Get `wslagent.exe` from [Releases](../../releases/latest), put it in any folder and run it as `.\wslagent.exe` from there. `SHA256SUMS.txt` on the same page lets you verify it (`Get-FileHash wslagent.exe`).
+
+> [!NOTE]
+> The exe is not code-signed yet (planned for v1.0). When downloaded with a browser, Windows SmartScreen may say "Windows protected your PC" on first run: click **More info → Run anyway**. The source is fully open, and you can build it yourself (below).
+
+### Usage
 
 ```powershell
 wslagent doctor                          # preflight checks (--network also probes download hosts from Windows and inside each environment)
@@ -82,7 +94,17 @@ Agents that need Node.js (such as the npm-installed Gemini CLI) get the official
 
 Every install shows the full list of steps and commands first; `--dry-run` only shows them. Re-running an interrupted install skips what is already done.
 
-A packaged GUI and `winget install WSLAgent` are planned.
+### Build from source
+
+Requires [Rust](https://rustup.rs) and the Visual Studio Build Tools (MSVC):
+
+```powershell
+git clone https://github.com/elton-coding/wslagent.git
+cd wslagent
+cargo build --release      # target\release\wslagent.exe
+```
+
+A GUI and `winget install WSLAgent` are planned.
 
 ## Requirements
 
@@ -92,8 +114,8 @@ A packaged GUI and `winget install WSLAgent` are planned.
 
 ## Roadmap
 
-- [ ] **v0.1** CLI: preflight, WSL install, Ubuntu, first agent recipes
-- [ ] **v0.2** GUI wizard, mirrors and proxy, Windows Terminal integration, credential storage
+- [x] **v0.1** CLI: preflight, Ubuntu environments, first agent recipes, install / update / uninstall, shared and separate environments, proxy and network diagnostics
+- [ ] **v0.2** GUI wizard, automatic WSL setup, package mirrors, Windows Terminal integration, credential storage
 - [ ] **v0.3** More distros, isolation levels, snapshots
 - [ ] **v0.4** Online recipe registry, community contributions, complete uninstall support
 - [ ] **v1.0** Code signing, winget / Scoop, localization

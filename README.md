@@ -9,6 +9,7 @@
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![backend](https://img.shields.io/badge/backend-WSL2-E95420)
 ![license](https://img.shields.io/badge/license-MIT-green)
+![release](https://img.shields.io/github/v/release/elton-coding/wslagent)
 ![status](https://img.shields.io/badge/status-开发中-orange)
 
 简体中文 | [English](README.en.md)
@@ -16,7 +17,7 @@
 </div>
 
 > [!NOTE]
-> 项目处于早期开发阶段，下文的功能按[路线图](#路线图)逐步实现。欢迎 Star 关注进度，或参与[贡献 Agent 配方](recipes/README.md)。
+> 已发布 v0.1 命令行版本；图形界面等功能按[路线图](#路线图)逐步实现。欢迎 Star 关注进度，或参与[贡献 Agent 配方](recipes/README.md)。
 
 ---
 
@@ -95,17 +96,26 @@ flowchart LR
     G --> H[从 Windows Terminal、<br/>快捷方式或 VS Code 启动]
 ```
 
-## 现在就能试
+## 快速开始
 
-命令行版本已经可以体检、安装、启动、更新和管理 Agent。程序只有一个 `wslagent.exe`，Agent 配方已经内置在里面。
+命令行版本可以体检、安装、启动、更新和管理 Agent。程序只有一个 `wslagent.exe`（约 2MB），Agent 配方已经内置，不需要安装其他东西。
 
-发布正式版本后可以直接从 [Releases](../../releases) 下载；现在需要先安装 [Rust](https://rustup.rs)，然后自己编译：
+### 下载
+
+**方式一：PowerShell 一键下载**（推荐）。下载到 `%LOCALAPPDATA%\Programs\wslagent` 并加入当前用户的 PATH，之后在任意终端都能直接运行 `wslagent`：
 
 ```powershell
-git clone https://github.com/elton-coding/wslagent.git
-cd wslagent
-cargo build --release      # 生成 target\release\wslagent.exe
+$dir = "$env:LOCALAPPDATA\Programs\wslagent"; New-Item -ItemType Directory -Force $dir | Out-Null; Invoke-WebRequest https://github.com/elton-coding/wslagent/releases/latest/download/wslagent.exe -OutFile "$dir\wslagent.exe"; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (";$p;" -notlike "*;$dir;*") { [Environment]::SetEnvironmentVariable('Path', "$p;$dir", 'User') }
 ```
+
+运行后**重新打开终端**，PATH 才会生效。
+
+**方式二：手动下载**。从 [Releases](../../releases/latest) 下载 `wslagent.exe`，放进任意文件夹，在该文件夹打开终端，用 `.\wslagent.exe` 运行。可以用同页的 `SHA256SUMS.txt` 核对文件（`Get-FileHash wslagent.exe`）。
+
+> [!NOTE]
+> 程序暂时没有代码签名（计划在 v1.0 加上）。从浏览器下载后第一次运行，Windows 可能提示"Windows 已保护你的电脑"，点**更多信息 → 仍要运行**即可。源码完全公开，也可以自己编译（见下文）。
+
+### 使用
 
 ```powershell
 wslagent doctor                          # 环境体检；加 --network 检测 Windows 和各环境内能否访问下载地址
@@ -146,11 +156,17 @@ wslagent env proxy http://127.0.0.1:10808     # 给已有环境设置代理（no
 
 WSL 使用镜像网络模式（`.wslconfig` 中 `networkingMode=mirrored`）时，环境里的 `127.0.0.1` 就是 Windows 本机，可以直接填 Windows 上代理软件的本地端口。
 
-## 快速开始（规划中）
+### 从源码编译
 
-**图形界面**：从 [Releases](../../releases) 下载安装包，打开后勾选想用的 Agent，按向导操作。
+需要 [Rust](https://rustup.rs) 和 Visual Studio 生成工具（MSVC）：
 
-**命令行**：`winget install WSLAgent`（上架后可用）。
+```powershell
+git clone https://github.com/elton-coding/wslagent.git
+cd wslagent
+cargo build --release      # 生成 target\release\wslagent.exe
+```
+
+图形界面和 `winget install WSLAgent` 还在规划中。
 
 ## 系统要求
 
@@ -201,8 +217,8 @@ WSL 使用镜像网络模式（`.wslconfig` 中 `networkingMode=mirrored`）时�
 
 ## 路线图
 
-- [ ] **v0.1** 命令行版本：环境体检、自动安装 WSL、Ubuntu、首批 Agent 配方
-- [ ] **v0.2** 图形向导、镜像与代理、Windows Terminal 集成、凭据管理
+- [x] **v0.1** 命令行版本：环境体检、Ubuntu 环境、首批 Agent 配方、安装 / 更新 / 卸载、共用与独立环境、代理与网络诊断
+- [ ] **v0.2** 图形向导、自动开启 WSL、软件源镜像、Windows Terminal 集成、凭据管理
 - [ ] **v0.3** 多发行版、三档隔离、快照与回滚
 - [ ] **v0.4** 在线配方仓库与社区贡献流程、完善卸载
 - [ ] **v1.0** 代码签名、winget / Scoop 上架、多语言界面
