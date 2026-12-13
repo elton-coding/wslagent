@@ -17,7 +17,7 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 </div>
 
 > [!NOTE]
-> The v0.1 CLI is out; the GUI and more land according to the [roadmap](#roadmap). Star the repo to follow along, or [contribute an agent recipe](recipes/README.md).
+> The double-click guided mode and the full CLI are ready; a windowed GUI and more land according to the [roadmap](#roadmap). Star the repo to follow along, or [contribute an agent recipe](recipes/README.md).
 
 ## Why run the Linux version of an agent?
 
@@ -33,17 +33,17 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 
 ## Features
 
-- 🩺 **Preflight and auto-fix**: OS version, CPU virtualization, WSL features and disk space; resumes automatically after a required reboot
-- 🐧 **Pick your distro**: Ubuntu, Debian, Fedora, Arch, openSUSE and more
-- 🤖 **One-click agents**: install commands come from each agent's official docs and are shown to you before they run
-- ✅ **Pick any set of agents** and install them in one go
+- 🖱️ **Double-click to start**: running `wslagent.exe` without arguments starts a guided mode that turns on WSL, lets you pick agents and launches them; the full CLI is there for scripting
+- 🩺 **Preflight and auto-fix**: OS version, CPU virtualization, WSL features and disk space; WSL is installed (elevated) when missing, and setup continues after the required reboot
+- 🤖 **One-click agents**: install commands come from each agent's official docs and are shown to you before they run; Node.js is installed when an agent needs it
+- ✅ **Pick any set of agents**, then install, update and uninstall them together
 - 🧱 **Shared or separate environments**: by default all agents share one Linux environment and `~/workspace`; put any agent in its own environment when you want isolation. Your existing WSL distros stay untouched
 - 🔒 **Three isolation levels**: optionally block access to Windows drives and Windows executables
-- 📸 **Snapshots and rollback**
-- 🔑 **Secrets in Windows Credential Manager**, injected at launch, never written to Linux in plain text
-- 🌏 **Mirrors and proxy support** for restricted networks, plus connectivity diagnostics
-- 🚀 **Windows Terminal profiles, desktop shortcuts and VS Code integration**
-- ⌨️ **GUI and CLI**
+- 📂 **Share only the folders you choose** into `~/workspace`, even under isolation
+- 📸 **Snapshots and restore** before risky tasks; snapshots survive removing the environment
+- 🔑 **API keys in Windows Credential Manager**, passed in at launch, never written to the Linux disk
+- 🌏 **Mirrors and proxy support** for networks in mainland China: the Ubuntu image, apt, Node.js and npm via TUNA / USTC / Aliyun, plus connectivity diagnostics that print the fix
+- 🚀 **Start menu shortcuts, Windows Terminal profiles** and `wslagent code` for VS Code
 
 ## Supported agents
 
@@ -74,7 +74,12 @@ Open a **new terminal** afterwards so the PATH change applies.
 
 ### Usage
 
+The easiest way: **double-click `wslagent.exe`** (or run `wslagent` with no arguments) and follow the prompts. Installed agents show up in the **WSLAgent folder of the Start menu** and in the **Windows Terminal dropdown**.
+
+The CLI:
+
 ```powershell
+wslagent setup                           # turn on WSL2 (installs it elevated when missing)
 wslagent doctor                          # preflight checks (--network also probes download hosts from Windows and inside each environment)
 wslagent list                            # available agents and where they are installed
 wslagent install                         # pick agents from a numbered list (e.g. 1,3,5)
@@ -82,11 +87,17 @@ wslagent install claude-code codex       # or name them directly
 wslagent run claude-code                 # start an agent in ~/workspace
 wslagent update                          # update every agent in the environment (or name them: update codex)
 wslagent env shell                       # open a Linux shell
+wslagent code                            # open ~/workspace in VS Code (needs the WSL extension)
 wslagent install openclaw --env assistant --isolation strict   # separate, strictly isolated environment
 wslagent env list                        # environments and their agents
 wslagent uninstall codex                 # remove an agent (--purge also removes its config)
 wslagent env remove assistant            # delete a whole environment
+wslagent env share D:\code\my-app        # mount one Windows folder at ~/workspace/my-app (env unshare to undo)
+wslagent env snapshot --name before-refactor   # snapshot; env snapshots lists, env restore rolls back
+wslagent key set ANTHROPIC_API_KEY       # store an API key in Credential Manager (key list / key rm)
 ```
+
+`--mirror tuna` (or `ustc`, `aliyun`) downloads the Ubuntu image (verified against Microsoft's distribution list), apt packages, Node.js and npm packages from a mirror in mainland China. Agent installers still come from their official sites. The setting is remembered per environment; `--mirror none` goes back to the official sources.
 
 Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). `wslagent env proxy <URL|none>` changes it for an existing environment. With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host. Not sure? `wslagent doctor --network` tests access from inside each environment, looks for common local proxy ports (Clash 7890, v2rayN 10808, …) and prints the command to fix it.
 
@@ -104,7 +115,7 @@ cd wslagent
 cargo build --release      # target\release\wslagent.exe
 ```
 
-A GUI and `winget install WSLAgent` are planned.
+A windowed GUI and `winget install WSLAgent` are planned.
 
 ## Requirements
 
@@ -115,9 +126,9 @@ A GUI and `winget install WSLAgent` are planned.
 ## Roadmap
 
 - [x] **v0.1** CLI: preflight, Ubuntu environments, first agent recipes, install / update / uninstall, shared and separate environments, proxy and network diagnostics
-- [ ] **v0.2** GUI wizard, automatic WSL setup, package mirrors, Windows Terminal integration, credential storage
-- [ ] **v0.3** More distros, isolation levels, snapshots
-- [ ] **v0.4** Online recipe registry, community contributions, complete uninstall support
+- [x] **v0.2** Double-click guided mode, automatic WSL setup, mirrors, Start menu and Windows Terminal integration, credential storage, shared folders, snapshots and restore, VS Code
+- [ ] **v0.3** Windowed GUI (Tauri), tested Debian / Fedora / Arch environments, pip mirrors
+- [ ] **v0.4** Online recipe registry, community contributions, daily recipe verification
 - [ ] **v1.0** Code signing, winget / Scoop, localization
 
 See [docs/design.md](docs/design.md) for the design (Chinese).

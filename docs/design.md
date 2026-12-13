@@ -16,7 +16,8 @@
 |---|---|---|
 | 虚拟化后端 | WSL2 | 微软官方方案，Win10 2004 以上和 Win11 都支持，家庭版可用，比完整虚拟机轻量 |
 | 核心引擎 + 命令行 | Rust | 单文件、无运行时依赖；调用 Windows API 方便 |
-| 图形界面 | Tauri 2 + Web 前端 | 安装包小（约 10MB），复用 Rust 核心 |
+| 引导界面 | 控制台引导模式（双击 exe 进入） | 不增加体积，和命令行共用全部代码 |
+| 图形窗口（规划） | Tauri 2 + Web 前端 | 安装包小（约 10MB），复用 Rust 核心 |
 | 分发 | GitHub Releases、winget、Scoop | 开源项目常用渠道 |
 | 代码签名 | SignPath（开源免费） | 避免 SmartScreen 拦截 |
 
@@ -24,19 +25,20 @@
 
 ```
 ┌──────────────────────────────────────────────┐
-│  GUI (Tauri)          CLI (wslagent.exe)      │
+│  引导模式 / CLI（wslagent.exe） GUI（规划）  │
 └───────────────┬──────────────────────────────┘
                 │ 共用 core crate
 ┌───────────────▼──────────────────────────────┐
 │ Core Engine                                    │
-│  ├─ Preflight      环境检测与修复               │
-│  ├─ WslManager     封装 wsl.exe                │
-│  ├─ DistroCatalog  发行版目录 + rootfs 下载校验 │
-│  ├─ RecipeEngine   Agent 配方解析/执行/回滚     │
-│  ├─ SecretStore    API Key → Windows 凭据管理器 │
-│  ├─ NetConfig      代理 / 镜像源 / .wslconfig   │
-│  ├─ Launcher       终端配置文件 / 快捷方式 / VS Code │
-│  └─ StateMachine   跨重启的安装状态持久化       │
+│  ├─ preflight   环境检测、setup 判断            │
+│  ├─ wsl         封装 wsl.exe                    │
+│  ├─ distro      发行版镜像下载与校验            │
+│  ├─ recipe      配方加载（内置 / 外部）与校验   │
+│  ├─ provision   安装计划、执行、代理、镜像、共享 │
+│  ├─ snapshot    快照导出 / 导入                 │
+│  ├─ secrets     API Key ↔ Windows 凭据管理器    │
+│  ├─ integrate   开始菜单 / Windows Terminal     │
+│  └─ sys         提权、RunOnce、控制台等 Win32   │
 └───────────────┬──────────────────────────────┘
                 │ wsl.exe -d <实例> -u <用户> -- bash -lc "..."
 ┌───────────────▼──────────────────────────────┐
@@ -55,12 +57,13 @@
 
 ### 安装流程
 
-1. 环境不存在时：`wsl --install <发行版> --name wslagent-<环境名> --location <目录> --no-launch`
-2. 以 root 安装基础依赖：所有选中 Agent 所需系统包的并集，按发行版的包管理器（apt / dnf / zypper / pacman / apk）安装
-3. 创建普通用户（免密 sudo），建好 `~/workspace`
-4. 写入 `/etc/wsl.conf`（隔离等级、systemd、默认用户），`wsl --manage --set-default-user`，`wsl --terminate` 使配置生效
-5. 依次为每个 Agent：执行配方的安装步骤 → 交互式初始化（在终端里运行时）→ `verify` 验证
-6. 成功后更新环境记录
+1. 环境不存在时：`wsl --install <发行版> --name wslagent-<环境名> --location <目录> --no-launch`。指定了 `--mirror` 时先从微软的 `DistributionInfo.json` 找到官方镜像文件和 SHA-256，从国内镜像站下载并校验后用 `wsl --install --from-file` 安装，失败再退回普通安装
+2. 写入代理设置；指定了镜像时改写 apt 软件源（保留 `.wslagent-orig` 备份，取消镜像时还原）
+3. 以 root 安装基础依赖：所有选中 Agent 所需系统包的并集，按发行版的包管理器（apt / dnf / zypper / pacman / apk）安装
+4. 创建普通用户（免密 sudo），建好 `~/workspace`
+5. 写入 `/etc/wsl.conf`（隔离等级、systemd、默认用户），`wsl --manage --set-default-user`，`wsl --terminate` 使配置生效；关闭自动挂载时删掉发行版自带的空 `/mnt/c` 等目录
+6. 依次为每个 Agent：执行配方的安装步骤 → 交互式初始化（在终端里运行时）→ `verify` 验证
+7. 更新环境记录（设置在执行前就保存，安装中断后重跑会沿用），刷新开始菜单和 Windows Terminal 入口
 
 脚本以 base64 编码后通过 `bash -lc 'source <(printf %s … | base64 -d)'` 传入实例，避免 Windows 命令行、wsl.exe、bash 三层转义互相干扰，同时保留终端作为标准输入，交互式步骤可以正常使用。
 
@@ -80,19 +83,21 @@
 | 磁盘空间 | 目标盘剩余空间 | 允许用户选择安装位置 |
 | 组策略 | 企业是否禁用 WSL | 明确告知，不尝试绕过 |
 
-需要重启时，把状态写入 `%ProgramData%\wslagent\state.json` 并注册 RunOnce，重启后自动续装。
+`wslagent setup`（引导模式也会调用）在 WSL 缺失时提权运行 `wsl --install --no-distribution`；需要重启时在 HKCU 注册 RunOnce，重启登录后自动打开引导模式继续。
 
 ### WslManager
 
 - 一律调用 `wsl.exe`，不用已过时的 `wslapi.dll`。
 - `wsl.exe` 默认输出 UTF-16LE，调用时设置 `WSL_UTF8=1`。
-- 安装：`wsl --install -d <发行版> --name <实例名> --location <路径>`；备份恢复：`wsl --export` / `wsl --import`；删除：`wsl --unregister`。
+- 安装：`wsl --install <发行版> --name <实例名> --location <路径>`；删除：`wsl --unregister`。
 
-### DistroCatalog
+### 快照
 
-- 主数据源：微软官方 `DistributionInfo.json`（`wsl --list --online` 读取的清单）。
-- 扩展源：`catalog/distros.yaml` 收录 Arch、Fedora、Alpine 等官方 rootfs 的地址和 SHA256，用 `wsl --import` 导入。
-- 每个条目标明包管理器类型，供配方引擎选择 `requires.packages` 中对应的列表。
+`wsl --export <实例> <文件> --format vhd` 导出整个磁盘到 `%LOCALAPPDATA%\wslagent\snapshots\<环境>\<名字>.vhdx`，旁边的 `.json` 保存当时的环境记录。恢复时 `wsl --unregister` 后 `wsl --import <实例> <位置> <文件> --vhd`，重新设置默认用户并写回记录。删除环境不会删快照。
+
+### 共享文件夹
+
+标准和严格隔离关闭了自动挂载，`env share` 在 `/etc/fstab` 中为单个文件夹写一行 drvfs 挂载（`metadata,uid,gid`），挂到 `~/workspace/<名字>`，每行前有 `# wslagent-share:<名字>` 标记，方便替换和删除；路径中的空格写成 `\040`，包含 shell 特殊字符的路径直接拒绝。
 
 ### RecipeEngine
 
@@ -113,7 +118,7 @@
 
 ### SecretStore
 
-API Key 存入 Windows 凭据管理器（DPAPI 加密），启动 Agent 时以环境变量注入，不写入 Linux 文件系统。
+`wslagent key set` 把 API Key 存入 Windows 凭据管理器（目标名 `WSLAgent/<变量名>`，DPAPI 加密）。`wslagent run` 启动 Agent 时把它们设为 wsl.exe 的环境变量，并加入 `WSLENV`，Linux 进程只在内存里拿到，不写入任何文件。保存了 Key 之后，开始菜单和 Windows Terminal 入口改为经由 `wslagent.exe run` 启动，以便注入。
 
 ### NetConfig
 
@@ -121,15 +126,14 @@ API Key 存入 Windows 凭据管理器（DPAPI 加密），启动 Agent 时以�
 - `wslagent env proxy <URL|none>` 修改已有环境的代理。
 - 已知问题：Windows 代理软件开 TUN 模式时，WSL 镜像网络会把 TUN 网卡当作默认路由，环境内连接能建立但收不到数据。用 `--proxy` 指向代理软件的本地端口即可绕开。
 - `doctor --network` 除了在 Windows 上直连各下载地址，还会在每个环境内用 curl 实际访问（经过环境的代理设置），并扫描 127.0.0.1 上常见的代理端口、读取 `.wslconfig` 的 `networkingMode`，失败时给出具体的修复命令。
-- 生成 `.wslconfig`，可选 `networkingMode=mirrored`、`autoProxy=true`。
-- 一键切换 apt / dnf / pacman / npm / pip 国内镜像。
-- 连通性诊断：逐个检测 GitHub、npm 和各 Agent 安装域名。
+- `--mirror tuna|ustc|aliyun`：发行版镜像文件、apt 软件源、Node.js（`index.tab` 和 `SHASUMS256.txt` 与官方同结构）和 npm registry 走国内镜像；记在环境记录里。dnf / pacman / pip 镜像尚未实现。
+- 引导模式在镜像网络模式下发现本机代理端口时建议使用代理；没有代理且系统语言是中文时建议使用镜像。
 
 ### Launcher
 
-- 生成 Windows Terminal 配置片段（fragments，不改用户 settings.json）。
-- 桌面 / 开始菜单快捷方式：`wsl -d <实例> --cd ~ -- <launch>`。
-- 可选"用 VS Code 打开"：`code --remote wsl+<实例>`。
+- Windows Terminal 配置片段写入 `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\WSLAgent\agents.json`，不改用户的 settings.json。
+- 开始菜单 `WSLAgent` 文件夹下每个 Agent 一个快捷方式；每次安装、卸载、删除或恢复环境后整体重建。
+- `wslagent code`：`code --remote wsl+<实例> ~/workspace`。
 
 ## 命令行
 
@@ -139,21 +143,20 @@ API Key 存入 Windows 凭据管理器（DPAPI 加密），启动 Agent 时以�
 wslagent doctor [--network] [--json]
 wslagent list [--all] [--json]
 wslagent show <agent>
+wslagent                      # 不带参数：引导模式
+wslagent setup [-y]
 wslagent install [<agent>...] [--env default] [--distro Ubuntu-24.04] [--isolation standard|permissive|strict]
-                 [--user NAME] [--location DIR] [--proxy URL|none] [--web-download] [--reinstall] [--skip-onboard]
-                 [--dry-run] [-y]
+                 [--user NAME] [--location DIR] [--proxy URL|none] [--mirror tuna|ustc|aliyun|none]
+                 [--web-download] [--reinstall] [--skip-onboard] [--dry-run] [-y]
 wslagent update [<agent>...] [--env NAME]
 wslagent uninstall <agent>... [--env NAME] [--purge] [-y]
 wslagent run <agent> [--env NAME] [-- 参数...]
-wslagent env list | shell [NAME] | proxy [URL|none] [--env NAME] | remove NAME [-y]
+wslagent code [PATH] [--env NAME]
+wslagent env list | shell [NAME] | proxy [URL|none] | share [PATH] [--name N] | unshare NAME
+             | snapshot [--name N] | snapshots [--delete N] | restore NAME [-y] | remove NAME [-y]
+wslagent key set NAME | list | rm NAME
+wslagent shortcuts
 wslagent validate
-```
-
-规划中：
-
-```
-wslagent env snapshot NAME / env restore NAME
-wslagent install ... --mirror tuna
 ```
 
 ## 路线图
@@ -161,9 +164,9 @@ wslagent install ... --mirror tuna
 | 版本 | 内容 |
 |---|---|
 | v0.1 | 命令行；环境检测 + WSL 安装；Ubuntu；首批配方 |
-| v0.2 | Tauri 图形向导；镜像和代理；Windows Terminal 集成；凭据管理器 |
-| v0.3 | 多发行版；隔离等级；快照与恢复 |
-| v0.4 | 签名的远程配方仓库；社区贡献流程；更新和卸载 |
+| v0.2 | 引导模式；自动开启 WSL；国内镜像；开始菜单和 Windows Terminal；凭据管理器；共享文件夹；快照与恢复 |
+| v0.3 | Tauri 图形窗口；其他发行版实测；dnf / pacman / pip 镜像 |
+| v0.4 | 签名的远程配方仓库；社区贡献流程；配方每日自动验证 |
 | v1.0 | 代码签名；winget / Scoop 上架；多语言 |
 
 ## 风险

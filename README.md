@@ -17,7 +17,7 @@
 </div>
 
 > [!NOTE]
-> 已发布 v0.1 命令行版本；图形界面等功能按[路线图](#路线图)逐步实现。欢迎 Star 关注进度，或参与[贡献 Agent 配方](recipes/README.md)。
+> 双击即用的引导模式和完整命令行已经可用；图形窗口界面等功能按[路线图](#路线图)逐步实现。欢迎 Star 关注进度，或参与[贡献 Agent 配方](recipes/README.md)。
 
 ---
 
@@ -49,18 +49,17 @@
 
 ## 功能
 
-- 🩺 **环境体检与自动修复**：检查系统版本、CPU 虚拟化、WSL 功能和磁盘空间，能修的自动修，修不了的给出图文指引；需要重启时自动续装
-- 🐧 **发行版任选**：Ubuntu、Debian、Fedora、Arch、openSUSE 等，默认推荐 Ubuntu LTS
-- 🤖 **主流 Agent 一键安装**：安装命令全部来自各 Agent 官网，安装前完整展示将要执行的命令
-- ✅ **想装哪些就选哪些**：一次勾选多个 Agent，统一安装、统一管理
+- 🖱️ **双击即用**：双击 `wslagent.exe` 进入引导模式，按提示开启 WSL、选 Agent、装好就能启动；也有完整的命令行，方便写进脚本
+- 🩺 **环境体检与自动修复**：检查系统版本、CPU 虚拟化、WSL 功能和磁盘空间；WSL 没开就自动以管理员身份开启，需要重启时登录后自动继续
+- 🤖 **主流 Agent 一键安装**：安装命令全部来自各 Agent 官网，安装前完整展示将要执行的命令；需要 Node.js 的自动装好
+- ✅ **想装哪些就选哪些**：一次勾选多个 Agent，统一安装、更新、卸载
 - 🧱 **环境可共用也可分开**：默认所有 Agent 装进同一个 Linux 环境，共用代码目录、随时换着用；想隔离的 Agent 可以单独放进另一个环境。都不会弄乱你自己已有的 WSL 发行版
 - 🔒 **三档隔离**：宽松 / 标准 / 严格，可禁止 Agent 读写 Windows 磁盘、调用 Windows 程序
-- 📸 **快照与回滚**：执行高风险任务前一键备份，出问题一键恢复
-- 🔑 **凭据安全保管**：API Key 存放在 Windows 凭据管理器中，启动时注入，不以明文写入 Linux
-- 🌏 **国内网络友好**：一键切换 apt / npm / pip 镜像源，支持跟随 Windows 系统代理，内置连通性诊断
-- 🚀 **开箱即用的入口**：自动生成 Windows Terminal 配置、桌面快捷方式，支持用 VS Code 打开
-- 🔄 **统一更新与卸载**：在一个界面里管理所有 Agent 的版本
-- ⌨️ **图形界面与命令行都有**：命令行也方便写进脚本批量部署
+- 📂 **只共享你指定的文件夹**：隔离模式下也能把某个 Windows 项目目录挂进 `~/workspace`
+- 📸 **快照与回滚**：执行高风险任务前一键拍快照，出问题一键恢复，删掉的环境也能找回
+- 🔑 **API Key 安全保管**：存放在 Windows 凭据管理器中，启动 Agent 时注入，不写入 Linux 磁盘
+- 🌏 **国内网络友好**：Ubuntu 系统镜像、apt、Node.js、npm 都可以走清华 / 中科大 / 阿里云镜像；代理一条命令配置，联网诊断直接给出修复命令
+- 🚀 **开箱即用的入口**：自动生成开始菜单快捷方式和 Windows Terminal 配置，`wslagent code` 用 VS Code 打开
 
 ## 支持的 Agent
 
@@ -117,7 +116,14 @@ $dir = "$env:LOCALAPPDATA\Programs\wslagent"; New-Item -ItemType Directory -Forc
 
 ### 使用
 
+最简单的方式：**双击 `wslagent.exe`**（或在终端里不带参数运行 `wslagent`），按提示一步步来。引导模式会在需要时开启 WSL2、让你勾选 Agent、检测代理，装好后可以直接从菜单启动。
+
+装好的 Agent 会出现在**开始菜单的 WSLAgent 文件夹**和 **Windows Terminal 的下拉菜单**里，点一下就能启动。
+
+也可以用命令行：
+
 ```powershell
+wslagent setup                           # 开启 WSL2（没装时自动以管理员身份安装）
 wslagent doctor                          # 环境体检；加 --network 检测 Windows 和各环境内能否访问下载地址
 wslagent list                            # 列出可安装的 Agent，以及装在哪个环境
 wslagent install                         # 从列表里选择要安装的 Agent（输入编号，如 1,3,5）
@@ -126,6 +132,7 @@ wslagent run claude-code                 # 在 ~/workspace 中启动 Agent
 wslagent run claude-code -- --version    # -- 之后的参数原样传给 Agent
 wslagent update                          # 把环境里的 Agent 都更新到最新版本（也可以指定，如 update codex）
 wslagent env shell                       # 打开 Linux 终端
+wslagent code                            # 用 VS Code 打开 ~/workspace（需要 VS Code 的 WSL 扩展）
 ```
 
 ### 环境
@@ -136,12 +143,46 @@ wslagent env shell                       # 打开 Linux 终端
 wslagent install openclaw --env assistant --isolation strict   # 新建 assistant 环境，严格隔离
 wslagent env list                                              # 查看所有环境和其中的 Agent
 wslagent uninstall codex                                       # 从环境中卸载 Agent（--purge 同时删除配置）
-wslagent env remove assistant                                  # 删除整个环境（无法恢复）
+wslagent env remove assistant                                  # 删除整个环境
+```
+
+**共享 Windows 文件夹**：标准和严格隔离下 Agent 看不到 Windows 磁盘。想让它处理 Windows 上的某个项目，只共享那一个文件夹：
+
+```powershell
+wslagent env share D:\code\my-app        # 挂载到 ~/workspace/my-app，重启后自动挂载
+wslagent env share                       # 查看已共享的文件夹
+wslagent env unshare my-app              # 取消共享（不会删除 Windows 上的文件）
+```
+
+**快照**：让 Agent 做大改动之前先拍个快照，改坏了一条命令恢复。快照在 `env remove` 之后仍然保留：
+
+```powershell
+wslagent env snapshot --name before-refactor   # 拍快照（不写名字就用当前时间）
+wslagent env snapshots                         # 查看快照
+wslagent env restore before-refactor           # 恢复到快照（之后的改动会丢失）
+```
+
+**API Key**：用 API Key 而不是账号登录的 Agent，可以把 Key 存进 Windows 凭据管理器，启动时自动传入，不会写进 Linux 的任何文件：
+
+```powershell
+wslagent key set ANTHROPIC_API_KEY       # 粘贴 Key（输入时不显示）
+wslagent key list                        # 查看已保存的 Key 和各 Agent 用到的变量
+wslagent key rm ANTHROPIC_API_KEY
 ```
 
 安装前会列出全部步骤和命令等你确认；`--dry-run` 只看步骤不执行。安装中断后重新运行同一条命令，已完成的部分会自动跳过。
 
 需要 Node.js 的 Agent（例如用 npm 安装的 Gemini CLI），WSLAgent 会先从 nodejs.org 下载官方 Node.js LTS 装进环境并校验 SHA-256，不需要你手动配置。
+
+### 国内镜像
+
+`--mirror tuna`（也可以是 `ustc`、`aliyun`）让下载尽量走国内镜像：Ubuntu 系统镜像本身（按微软官方清单校验 SHA-256）、apt 软件源、Node.js 和 npm。各 Agent 的安装包仍从官网下载，需要时配合下面的代理一起用。设置会记在环境里，`--mirror none` 恢复官方源：
+
+```powershell
+wslagent install qwen-code kimi-code --mirror tuna
+```
+
+引导模式在中文 Windows 上、且没有选择代理时会主动询问是否使用镜像。
 
 ### 代理
 
@@ -166,7 +207,7 @@ cd wslagent
 cargo build --release      # 生成 target\release\wslagent.exe
 ```
 
-图形界面和 `winget install WSLAgent` 还在规划中。
+`winget install WSLAgent` 和图形窗口界面还在规划中。
 
 ## 系统要求
 
@@ -179,8 +220,8 @@ cargo build --release      # 生成 target\release\wslagent.exe
 
 - **安装命令可审查**：所有配方开源，安装前完整展示将要执行的命令和下载来源
 - **只用官方来源**：配方中的安装地址必须来自 Agent 官网或官方仓库
-- **默认隔离**：默认采用"标准"隔离，Agent 看不到你的 Windows 磁盘，只能访问你指定的工作目录
-- **凭据不落盘**：API Key 保存在 Windows 凭据管理器中
+- **默认隔离**：默认采用"标准"隔离，Agent 看不到你的 Windows 磁盘，只能访问你用 `env share` 指定的文件夹
+- **凭据不落盘**：API Key 保存在 Windows 凭据管理器中，只在启动 Agent 时以环境变量传入
 - **不收集数据**：WSLAgent 本身不上传任何使用数据
 
 ## 常见问题
@@ -218,9 +259,9 @@ cargo build --release      # 生成 target\release\wslagent.exe
 ## 路线图
 
 - [x] **v0.1** 命令行版本：环境体检、Ubuntu 环境、首批 Agent 配方、安装 / 更新 / 卸载、共用与独立环境、代理与网络诊断
-- [ ] **v0.2** 图形向导、自动开启 WSL、软件源镜像、Windows Terminal 集成、凭据管理
-- [ ] **v0.3** 多发行版、三档隔离、快照与回滚
-- [ ] **v0.4** 在线配方仓库与社区贡献流程、完善卸载
+- [x] **v0.2** 双击即用的引导模式、自动开启 WSL、国内镜像、开始菜单与 Windows Terminal 集成、凭据管理、共享文件夹、快照与恢复、VS Code 打开
+- [ ] **v0.3** 图形窗口界面（Tauri）、Debian / Fedora / Arch 等发行版实测、pip 镜像
+- [ ] **v0.4** 在线配方仓库与社区贡献流程、配方每日自动验证
 - [ ] **v1.0** 代码签名、winget / Scoop 上架、多语言界面
 
 详细设计见 [docs/design.md](docs/design.md)，Agent 安装方式调研见 [docs/agents-research.md](docs/agents-research.md)。
