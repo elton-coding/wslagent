@@ -191,7 +191,8 @@ fn check_virtualization() -> Check {
 #[cfg(windows)]
 fn check_vm_platform() -> Check {
     const VMP: &str = "VirtualMachinePlatform";
-    let enable = "以管理员身份运行 `wsl --install --no-distribution`，完成后重启电脑";
+    let enable =
+        "运行 wslagent setup（以管理员身份执行 wsl --install --no-distribution），完成后重启电脑";
     match crate::sys::optional_features(&[VMP]) {
         Some(states) => match states.iter().find(|(n, _)| n == VMP).map(|(_, s)| *s) {
             Some(1) => Check::new("vm_platform", "虚拟机平台", Status::Pass, "已启用"),
@@ -230,7 +231,7 @@ fn check_wsl(version: Option<&crate::wsl::WslVersion>) -> Check {
                 Check::new("wsl", "WSL", Status::Pass, detail)
             } else {
                 Check::new("wsl", "WSL", Status::Warn, format!("{detail}，版本较旧"))
-                    .fix("运行 `wsl --update` 更新 WSL")
+                    .fix("运行 wslagent setup（会执行 wsl --update）")
             }
         }
         None => Check::new(
@@ -239,9 +240,7 @@ fn check_wsl(version: Option<&crate::wsl::WslVersion>) -> Check {
             Status::Fail,
             "未安装，或是不支持 `wsl --version` 的旧版本",
         )
-        .fix(
-            "以管理员身份运行 `wsl --install --no-distribution`；已安装旧版本的运行 `wsl --update`",
-        ),
+        .fix("运行 wslagent setup，自动以管理员身份开启 WSL2"),
     }
 }
 
@@ -475,5 +474,76 @@ mod proxy_tests {
             None
         );
         assert_eq!(parse_networking_mode(""), None);
+    }
+}
+
+/// What `wslagent setup` has to do to get WSL2 working.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupAction {
+    /// WSL2 is installed and up to date.
+    Ready,
+    /// Something only the user can fix (BIOS, Windows version, nested virtualization).
+    Blocked(Vec<String>),
+    /// Run `wsl --install --no-distribution` as administrator (may need a reboot).
+    Install,
+    /// WSL is installed but old: run `wsl --update`.
+    Update,
+}
+
+/// Decide from a preflight report. Checks that can only be fixed by the
+/// user (OS, CPU architecture, virtualization) come first.
+pub fn setup_action(report: &Report) -> SetupAction {
+    let status = |id: &str| report.checks.iter().find(|c| c.id == id);
+    let blockers: Vec<String> = ["os", "arch", "virtualization"]
+        .iter()
+        .filter_map(|id| status(id))
+        .filter(|c| c.status == Status::Fail)
+        .map(|c| match &c.fix {
+            Some(fix) => format!("{}：{}。{fix}", c.title, c.detail),
+            None => format!("{}：{}", c.title, c.detail),
+        })
+        .collect();
+    if !blockers.is_empty() {
+        return SetupAction::Blocked(blockers);
+    }
+    let failed = |id: &str| status(id).is_some_and(|c| c.status == Status::Fail);
+    if failed("wsl") || failed("vm_platform") {
+        return SetupAction::Install;
+    }
+    if status("wsl").is_some_and(|c| c.status == Status::Warn) {
+        return SetupAction::Update;
+    }
+    SetupAction::Ready
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+
+    fn report(states: &[(&'static str, Status)]) -> Report {
+        Report {
+            checks: states
+                .iter()
+                .map(|(id, s)| Check::new(id, *id, *s, "detail"))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn picks_the_right_setup_action() {
+        use Status::*;
+        let ok = [
+            ("os", Pass),
+            ("virtualization", Pass),
+            ("vm_platform", Pass),
+            ("wsl", Pass),
+        ];
+        assert_eq!(setup_action(&report(&ok)), SetupAction::Ready);
+        let missing = [("os", Pass), ("vm_platform", Fail), ("wsl", Fail)];
+        assert_eq!(setup_action(&report(&missing)), SetupAction::Install);
+        let old = [("os", Pass), ("vm_platform", Pass), ("wsl", Warn)];
+        assert_eq!(setup_action(&report(&old)), SetupAction::Update);
+        let bios = [("virtualization", Fail), ("wsl", Fail)];
+        assert!(matches!(setup_action(&report(&bios)), SetupAction::Blocked(b) if b.len() == 1));
     }
 }

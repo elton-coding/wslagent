@@ -11,4 +11,4 @@ pub mod recipe;
 pub mod wsl;
 
 #[cfg(windows)]
-mod sys;
+pub mod sys;

@@ -118,3 +118,37 @@ pub fn optional_features(names: &[&str]) -> Option<Vec<(String, u32)>> {
             .collect(),
     )
 }
+
+/// Run a program as administrator (UAC prompt) and wait for it. Returns its
+/// exit code, or an error when the user declined the prompt.
+pub fn run_elevated(program: &str, args: &[&str]) -> std::io::Result<i32> {
+    let quoted: Vec<String> = args
+        .iter()
+        .map(|a| format!("'{}'", a.replace('\'', "''")))
+        .collect();
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $p = Start-Process -FilePath '{}' -ArgumentList {} -Verb RunAs -Wait -PassThru; \
+         exit $p.ExitCode",
+        program.replace('\'', "''"),
+        quoted.join(",")
+    );
+    let status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .status()?;
+    match status.code() {
+        Some(code) => Ok(code),
+        None => Err(std::io::Error::other("进程被中断")),
+    }
+}
+
+const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
+/// Run `command` once at the user's next sign-in (used to continue setup
+/// after the reboot that enabling WSL needs).
+pub fn register_run_once(name: &str, command: &str) -> std::io::Result<()> {
+    windows_registry::CURRENT_USER
+        .create(RUN_ONCE)
+        .and_then(|key| key.set_string(name, command))
+        .map_err(std::io::Error::other)
+}

@@ -131,7 +131,7 @@ fn find_recipe<'a>(recipes: &'a [Recipe], id: &str) -> Result<&'a Recipe> {
     })
 }
 
-fn prompt(question: &str) -> Result<String> {
+pub(crate) fn prompt(question: &str) -> Result<String> {
     print!("{question}");
     std::io::stdout().flush()?;
     let mut line = String::new();
@@ -139,7 +139,7 @@ fn prompt(question: &str) -> Result<String> {
     Ok(line.trim().to_owned())
 }
 
-fn confirm(question: &str, default_yes: bool) -> Result<bool> {
+pub(crate) fn confirm(question: &str, default_yes: bool) -> Result<bool> {
     let hint = if default_yes { "[Y/n]" } else { "[y/N]" };
     let answer = prompt(&format!("{question} {hint} "))?.to_lowercase();
     Ok(if answer.is_empty() {
@@ -150,7 +150,7 @@ fn confirm(question: &str, default_yes: bool) -> Result<bool> {
 }
 
 /// Ask for confirmation unless `--yes`; refuses to guess when there is no terminal.
-fn confirmed(yes: bool, question: &str, default_yes: bool) -> Result<bool> {
+pub(crate) fn confirmed(yes: bool, question: &str, default_yes: bool) -> Result<bool> {
     if yes {
         return Ok(true);
     }
@@ -164,9 +164,9 @@ fn confirmed(yes: bool, question: &str, default_yes: bool) -> Result<bool> {
     Ok(ok)
 }
 
-fn require_wsl() -> Result<()> {
+pub(crate) fn require_wsl() -> Result<()> {
     if wsl::version().is_none() {
-        bail!("没有检测到可用的 WSL。请先运行 wslagent doctor 查看如何安装");
+        bail!("没有检测到可用的 WSL。请先运行 wslagent setup 开启 WSL2");
     }
     Ok(())
 }
@@ -190,7 +190,7 @@ fn parse_proxy_arg(arg: &str) -> Result<Option<String>> {
 }
 
 /// `--env NAME` for commands that default to the default environment.
-fn env_flag(env: &str) -> String {
+pub(crate) fn env_flag(env: &str) -> String {
     if env == DEFAULT_ENV {
         String::new()
     } else {

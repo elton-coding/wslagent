@@ -6,6 +6,7 @@ use wslagent_core::preflight::{self, Status};
 use wslagent_core::recipe::{self, Recipe};
 
 mod manage;
+mod setup;
 
 #[derive(Parser)]
 #[command(
@@ -32,6 +33,12 @@ enum Command {
         /// 以 JSON 输出
         #[arg(long)]
         json: bool,
+    },
+    /// 开启 WSL2：没有安装时以管理员身份安装，版本过旧时更新
+    Setup {
+        /// 不询问，直接执行
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// 列出可安装的 Agent
     List {
@@ -98,6 +105,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             doctor(hosts, *network, *json)
         }
+        Command::Setup { yes } => setup::setup(*yes),
         Command::List { all, json } => list(recipes()?, *all, *json),
         Command::Show { id } => show(&recipes()?, id),
         Command::Install(args) => manage::install(&recipes()?, args),
