@@ -5,10 +5,11 @@ use crate::{display_width, pad};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
+use wslagent_core::preflight::{self, Check, Status};
 use wslagent_core::provision::{self, Action, DEFAULT_ENV, EnvRecord, Event, Isolation, Phase};
-use wslagent_core::recipe::{self, Recipe, RecipeStatus};
+use wslagent_core::recipe::{Recipe, RecipeStatus};
 use wslagent_core::wsl;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -86,6 +87,15 @@ pub struct UninstallArgs {
     pub yes: bool,
 }
 
+#[derive(Args)]
+pub struct UpdateArgs {
+    /// 要更新的 Agent，可以写多个；不写则更新环境里的所有 Agent
+    pub ids: Vec<String>,
+    /// Agent 所在的环境 [不写 Agent 时默认: default]
+    #[arg(long)]
+    pub env: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub enum EnvCommand {
     /// 列出所有环境及其中的 Agent
@@ -95,6 +105,14 @@ pub enum EnvCommand {
         /// 环境名
         #[arg(default_value = DEFAULT_ENV)]
         name: String,
+    },
+    /// 查看或设置环境内联网使用的代理
+    Proxy {
+        /// 代理地址，例如 http://127.0.0.1:10808；none 表示不用代理；不写则显示当前设置
+        url: Option<String>,
+        /// 环境名
+        #[arg(long, default_value = DEFAULT_ENV)]
+        env: String,
     },
     /// 删除环境，连同其中的所有 Agent 和文件（无法恢复）
     Remove {
@@ -158,6 +176,26 @@ fn check_env_name(name: &str) -> Result<()> {
         bail!("环境名 {name} 不合法：只能包含小写字母、数字和连字符");
     }
     Ok(())
+}
+
+/// `none` → no proxy; anything else must be a valid proxy URL.
+fn parse_proxy_arg(arg: &str) -> Result<Option<String>> {
+    if arg == "none" {
+        return Ok(None);
+    }
+    if !provision::is_valid_proxy(arg) {
+        bail!("代理地址 {arg} 不合法，应形如 http://127.0.0.1:10808 或 socks5h://127.0.0.1:1080");
+    }
+    Ok(Some(arg.to_owned()))
+}
+
+/// `--env NAME` for commands that default to the default environment.
+fn env_flag(env: &str) -> String {
+    if env == DEFAULT_ENV {
+        String::new()
+    } else {
+        format!(" --env {env}")
+    }
 }
 
 /// Recorded environments whose WSL instance still exists.
@@ -249,9 +287,8 @@ fn parse_selection(input: &str, count: usize) -> Result<Vec<usize>, String> {
     Ok(picked)
 }
 
-pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
+pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
     check_env_name(&args.env)?;
-    let recipes = recipe::load_dir(dir)?;
     let instance = provision::instance_name(&args.env);
     if !args.dry_run {
         require_wsl()?;
@@ -265,7 +302,7 @@ pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
             .as_ref()
             .map(|r| r.agents.keys().cloned().collect())
             .unwrap_or_default();
-        ids = pick_agents(&recipes, &installed)?;
+        ids = pick_agents(recipes, &installed)?;
         if ids.is_empty() {
             println!("没有选择任何 Agent，已取消。");
             return Ok(ExitCode::SUCCESS);
@@ -273,7 +310,7 @@ pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
     }
     let mut selected: Vec<&Recipe> = Vec::new();
     for id in &ids {
-        let r = find_recipe(&recipes, id)?;
+        let r = find_recipe(recipes, id)?;
         if !selected.iter().any(|s| s.id == r.id) {
             selected.push(r);
         }
@@ -311,15 +348,7 @@ pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
             .unwrap_or_else(provision::default_user),
     };
     let proxy = match args.proxy.as_deref() {
-        Some("none") => None,
-        Some(url) => {
-            if !provision::is_valid_proxy(url) {
-                bail!(
-                    "代理地址 {url} 不合法，应形如 http://127.0.0.1:10808 或 socks5h://127.0.0.1:1080"
-                );
-            }
-            Some(url.to_owned())
-        }
+        Some(arg) => parse_proxy_arg(arg)?,
         None => record.as_ref().and_then(|r| r.proxy.clone()),
     };
     if exists && args.distro.is_some() {
@@ -370,9 +399,11 @@ pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
     println!("\n将依次执行：");
     for (i, step) in plan.steps.iter().enumerate() {
         println!("  {:>2}. {}", i + 1, step.title);
-        // Root setup scripts are shown as a description, everything else as the real command.
+        // Root setup scripts and the runtime step are shown as a description,
+        // everything else as the real command.
         let prompt = match step.action {
             Action::Shell { as_root: true, .. } => "",
+            _ if step.phase == Phase::Runtime => "",
             _ => "$ ",
         };
         println!("      {prompt}{}", step.display);
@@ -396,11 +427,13 @@ pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
         std::fs::create_dir_all(&plan.location)
             .with_context(|| format!("无法创建目录 {}", plan.location.display()))?;
     }
+    // Remember the settings now, so re-running after a failure keeps them.
+    provision::save_env(&EnvRecord::with_settings(record, &plan)).context("保存环境记录失败")?;
 
     let result = provision::execute(&plan, |event| match event {
         Event::Start { index, total, step } => {
             println!("\n[{}/{total}] {}", index + 1, step.title);
-            if step.phase != Phase::Setup {
+            if !matches!(step.phase, Phase::Setup | Phase::Runtime) {
                 println!("$ {}", step.display);
             }
         }
@@ -414,17 +447,19 @@ pub fn install(dir: &Path, args: &InstallArgs) -> Result<ExitCode> {
     if let Err(e) = result {
         eprintln!("\n安装没有完成：{e}");
         eprintln!("问题解决后重新运行同一条命令，已完成的部分会自动跳过。");
+        eprintln!(
+            "如果是下载失败，可以运行 wslagent doctor --network 检查环境内能否联网，必要时用 --proxy 指定代理。"
+        );
         return Ok(ExitCode::FAILURE);
     }
 
-    provision::save_env(&EnvRecord::after_install(record, &plan))
-        .context("安装已完成，但保存安装记录失败")?;
+    provision::save_env(&EnvRecord::after_install(
+        provision::load_env(&plan.env),
+        &plan,
+    ))
+    .context("安装已完成，但保存安装记录失败")?;
 
-    let env_flag = if plan.env == DEFAULT_ENV {
-        String::new()
-    } else {
-        format!(" --env {}", plan.env)
-    };
+    let env_flag = env_flag(&plan.env);
     let shell_env = if plan.env == DEFAULT_ENV {
         String::new()
     } else {
@@ -506,9 +541,13 @@ fn exit_code(status: std::process::ExitStatus) -> ExitCode {
     )
 }
 
-pub fn run(dir: &Path, id: &str, env: Option<&str>, agent_args: &[String]) -> Result<ExitCode> {
-    let recipes = recipe::load_dir(dir)?;
-    let recipe = find_recipe(&recipes, id)?;
+pub fn run(
+    recipes: &[Recipe],
+    id: &str,
+    env: Option<&str>,
+    agent_args: &[String],
+) -> Result<ExitCode> {
+    let recipe = find_recipe(recipes, id)?;
     require_wsl()?;
     let record = resolve_env(&recipe.id, env)?;
     ensure_instance(&record)?;
@@ -522,12 +561,73 @@ pub fn run(dir: &Path, id: &str, env: Option<&str>, agent_args: &[String]) -> Re
     Ok(exit_code(status))
 }
 
-pub fn uninstall(dir: &Path, args: &UninstallArgs) -> Result<ExitCode> {
-    let recipes = recipe::load_dir(dir)?;
+pub fn update(recipes: &[Recipe], args: &UpdateArgs) -> Result<ExitCode> {
+    require_wsl()?;
+    let mut tasks: Vec<(&Recipe, EnvRecord)> = Vec::new();
+    if args.ids.is_empty() {
+        let name = args.env.as_deref().unwrap_or(DEFAULT_ENV);
+        check_env_name(name)?;
+        let record = provision::load_env(name).with_context(|| {
+            format!("环境 {name} 不存在。运行 wslagent install 安装 Agent 时会自动创建")
+        })?;
+        ensure_instance(&record)?;
+        if record.agents.is_empty() {
+            println!("环境 {name} 里还没有安装 Agent。");
+            return Ok(ExitCode::SUCCESS);
+        }
+        for id in record.agents.keys() {
+            match recipes.iter().find(|r| &r.id == id) {
+                Some(recipe) => tasks.push((recipe, record.clone())),
+                None => println!("跳过 {id}：当前版本的配方里已没有它"),
+            }
+        }
+    } else {
+        for id in &args.ids {
+            let recipe = find_recipe(recipes, id)?;
+            let record = resolve_env(&recipe.id, args.env.as_deref())?;
+            ensure_instance(&record)?;
+            tasks.push((recipe, record));
+        }
+    }
+
+    let mut failed = Vec::new();
+    for (recipe, record) in &tasks {
+        let how = recipe
+            .update
+            .as_deref()
+            .map(|u| format!("$ {u}"))
+            .unwrap_or_else(|| "重新运行官方安装脚本".to_owned());
+        println!("\n更新 {}（环境 {}）：{how}", recipe.name, record.env);
+        let status = wsl::run_inherited(&provision::shell_args(
+            &record.instance,
+            Some(&record.user),
+            &provision::update_script(recipe),
+        ))
+        .context("无法启动 wsl.exe")?;
+        if status.success() {
+            if let Some(mut latest) = provision::load_env(&record.env) {
+                latest.touch_agent(&recipe.id);
+                provision::save_env(&latest).context("保存安装记录失败")?;
+            }
+        } else {
+            failed.push(recipe.name.as_str());
+        }
+    }
+    println!();
+    if failed.is_empty() {
+        println!("✔ 已更新 {} 个 Agent。", tasks.len());
+        Ok(ExitCode::SUCCESS)
+    } else {
+        eprintln!("更新失败：{}", failed.join("、"));
+        Ok(ExitCode::FAILURE)
+    }
+}
+
+pub fn uninstall(recipes: &[Recipe], args: &UninstallArgs) -> Result<ExitCode> {
     require_wsl()?;
     let mut tasks = Vec::new();
     for id in &args.ids {
-        let recipe = find_recipe(&recipes, id)?;
+        let recipe = find_recipe(recipes, id)?;
         let record = resolve_env(&recipe.id, args.env.as_deref())?;
         ensure_instance(&record)?;
         match provision::uninstall_script(recipe, args.purge) {
@@ -583,6 +683,7 @@ pub fn env(command: &EnvCommand) -> Result<ExitCode> {
     match command {
         EnvCommand::List => env_list(),
         EnvCommand::Shell { name } => env_shell(name),
+        EnvCommand::Proxy { url, env } => env_proxy(env, url.as_deref()),
         EnvCommand::Remove { name, yes } => env_remove(name, *yes),
     }
 }
@@ -665,6 +766,126 @@ fn env_shell(name: &str) -> Result<ExitCode> {
     }
     let status = wsl::run_inherited(&args).context("无法启动 wsl.exe")?;
     Ok(exit_code(status))
+}
+
+fn env_proxy(name: &str, url: Option<&str>) -> Result<ExitCode> {
+    check_env_name(name)?;
+    require_wsl()?;
+    let instance = provision::instance_name(name);
+    if !wsl::exists(&instance) {
+        bail!("环境 {name} 不存在。运行 wslagent install 安装 Agent 时会自动创建");
+    }
+    let mut record = provision::load_env(name);
+    let Some(url) = url else {
+        match record.as_ref().and_then(|r| r.proxy.as_deref()) {
+            Some(p) => println!("环境 {name} 的代理：{p}"),
+            None => println!("环境 {name} 没有设置代理。"),
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let proxy = parse_proxy_arg(url)?;
+    let script = provision::proxy_setup_script(proxy.as_deref());
+    let status = wsl::run_inherited(&provision::shell_args(&instance, Some("root"), &script))
+        .context("无法启动 wsl.exe")?;
+    if !status.success() {
+        bail!("写入代理设置失败");
+    }
+    match record.as_mut() {
+        Some(r) => {
+            r.proxy = proxy.clone();
+            provision::save_env(r).context("保存环境记录失败")?;
+        }
+        None => println!(
+            "注意：环境 {name} 没有安装记录（可能是第一次安装没有完成），下次运行 install 时请同时加上 --proxy {url}。"
+        ),
+    }
+    match &proxy {
+        Some(p) => {
+            println!("已设置环境 {name} 的代理：{p}。之后打开的终端和启动的 Agent 都会使用它。")
+        }
+        None => println!("已取消环境 {name} 的代理。"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `doctor --network`: check HTTPS access to `hosts` from inside every environment.
+pub fn env_network_checks(hosts: &[String]) -> Vec<Check> {
+    if wsl::version().is_none() {
+        return Vec::new();
+    }
+    // Every WSLAgent instance, recorded or not (a failed first install may
+    // have left an instance without a record).
+    let envs: Vec<(String, String, Option<String>)> = wsl::list()
+        .into_iter()
+        .filter(|d| d.is_managed())
+        .map(|d| {
+            let env = d.name[wsl::MANAGED_PREFIX.len()..].to_owned();
+            let user = provision::load_env(&env).map(|r| r.user);
+            (env, d.name, user)
+        })
+        .collect();
+    if envs.is_empty() {
+        return Vec::new();
+    }
+    let local_ports = preflight::local_proxy_ports();
+    let mirrored = preflight::wsl_networking_mode() == "mirrored";
+    let script = provision::network_probe_script(hosts);
+    envs.iter()
+        .map(|(env, instance, user)| {
+            let title = format!("环境 {env} 联网");
+            let args = provision::shell_args(instance, user.as_deref(), &script);
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let output = match wsl::run(&refs) {
+                Ok((_, text)) => text,
+                Err(e) => {
+                    return Check::new("env_network", title, Status::Fail, format!("无法启动 wsl.exe：{e}"));
+                }
+            };
+            let (proxy, ok, failed) = provision::parse_network_probe(&output);
+            let via = proxy
+                .as_deref()
+                .map(|p| format!("（代理 {p}）"))
+                .unwrap_or_else(|| "（未设置代理）".to_owned());
+            if ok.is_empty() && failed.is_empty() {
+                return Check::new("env_network", title, Status::Fail, "检测没有输出，环境可能无法启动");
+            }
+            if failed.is_empty() {
+                return Check::new(
+                    "env_network",
+                    title,
+                    Status::Pass,
+                    format!("{} 个下载地址均可访问{via}", ok.len()),
+                );
+            }
+            let status = if ok.is_empty() { Status::Fail } else { Status::Warn };
+            let check = Check::new(
+                "env_network",
+                title,
+                status,
+                format!(
+                    "{}/{} 个地址无法访问{via}：{}",
+                    failed.len(),
+                    ok.len() + failed.len(),
+                    failed.join("、")
+                ),
+            );
+            let flag = env_flag(env);
+            match (&proxy, local_ports.first()) {
+                (Some(_), _) => check.fix(format!(
+                    "确认代理软件正在运行、端口正确；换代理用 wslagent env proxy <地址>{flag}，不用代理用 wslagent env proxy none{flag}"
+                )),
+                (None, Some(port)) if mirrored => check.fix(format!(
+                    "本机 {port} 端口像是代理软件，可以试试：wslagent env proxy http://127.0.0.1:{port}{flag}"
+                )),
+                (None, Some(port)) => check.fix(format!(
+                    "本机 {port} 端口像是代理软件。先在 %USERPROFILE%\\.wslconfig 的 [wsl2] 下设置 networkingMode=mirrored 并运行 wsl --shutdown，再运行 wslagent env proxy http://127.0.0.1:{port}{flag}"
+                )),
+                (None, None) => check.fix(format!(
+                    "检查网络；需要代理时运行 wslagent env proxy <代理地址>{flag}"
+                )),
+            }
+        })
+        .collect()
 }
 
 fn env_remove(name: &str, yes: bool) -> Result<ExitCode> {

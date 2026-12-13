@@ -14,7 +14,7 @@ pub enum Status {
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
     pub id: &'static str,
-    pub title: &'static str,
+    pub title: String,
     pub status: Status,
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,22 +22,22 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(
+    pub fn new(
         id: &'static str,
-        title: &'static str,
+        title: impl Into<String>,
         status: Status,
         detail: impl Into<String>,
     ) -> Self {
         Check {
             id,
-            title,
+            title: title.into(),
             status,
             detail: detail.into(),
             fix: None,
         }
     }
 
-    fn fix(mut self, fix: impl Into<String>) -> Self {
+    pub fn fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = Some(fix.into());
         self
     }
@@ -73,6 +73,7 @@ pub fn run(opts: &Options) -> Report {
     let mut checks = platform_checks();
     if !opts.network_hosts.is_empty() {
         checks.push(check_network(&opts.network_hosts));
+        checks.push(check_local_proxy());
     }
     Report { checks }
 }
@@ -385,5 +386,94 @@ fn check_network(hosts: &[String]) -> Check {
             ),
         )
         .fix("检查网络或代理设置；使用代理的话，安装时需要让 WSL 也走代理")
+    }
+}
+
+/// Local ports commonly used by proxy clients: Clash / Clash Verge, v2rayN,
+/// v2rayA, sing-box clients and plain SOCKS.
+pub const COMMON_PROXY_PORTS: &[u16] = &[7890, 7897, 10808, 10809, 20171, 20172, 2080, 1080];
+
+/// Which of [`COMMON_PROXY_PORTS`] accept connections on 127.0.0.1.
+pub fn local_proxy_ports() -> Vec<u16> {
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    use std::time::Duration;
+    COMMON_PROXY_PORTS
+        .iter()
+        .copied()
+        .filter(|port| {
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, *port));
+            TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+        })
+        .collect()
+}
+
+/// `networkingMode` from `%USERPROFILE%\.wslconfig` (`nat` when unset).
+pub fn wsl_networking_mode() -> String {
+    let path = std::env::var_os("USERPROFILE")
+        .map(|home| std::path::PathBuf::from(home).join(".wslconfig"));
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| parse_networking_mode(&text))
+        .unwrap_or_else(|| "nat".to_owned())
+}
+
+fn parse_networking_mode(wslconfig: &str) -> Option<String> {
+    let mut in_wsl2 = false;
+    for line in wslconfig.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_wsl2 = line.eq_ignore_ascii_case("[wsl2]");
+        } else if in_wsl2
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("networkingMode")
+        {
+            let value = value.split('#').next().unwrap_or("").trim();
+            return Some(value.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn check_local_proxy() -> Check {
+    let ports = local_proxy_ports();
+    let mode = wsl_networking_mode();
+    if ports.is_empty() {
+        return Check::new(
+            "local_proxy",
+            "本机代理",
+            Status::Info,
+            format!("没有发现常见代理端口；WSL 网络模式：{mode}"),
+        );
+    }
+    let list: Vec<String> = ports.iter().map(u16::to_string).collect();
+    let check = Check::new(
+        "local_proxy",
+        "本机代理",
+        Status::Info,
+        format!(
+            "127.0.0.1 上的端口 {} 在监听，可能是代理软件；WSL 网络模式：{mode}",
+            list.join("、")
+        ),
+    );
+    if mode == "mirrored" {
+        check
+    } else {
+        check.fix(
+            "环境内要用 Windows 上的代理，建议在 %USERPROFILE%\\.wslconfig 的 [wsl2] 下设置 networkingMode=mirrored，然后运行 wsl --shutdown",
+        )
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::parse_networking_mode;
+
+    #[test]
+    fn reads_networking_mode_from_wsl2_section() {
+        let text = "[wsl2]\nmemory=8GB\nnetworkingMode = Mirrored # note\n[experimental]\nnetworkingMode=nat\n";
+        assert_eq!(parse_networking_mode(text).as_deref(), Some("mirrored"));
+        assert_eq!(
+            parse_networking_mode("[experimental]\nnetworkingMode=mirrored\n"),
+            None
+        );
+        assert_eq!(parse_networking_mode(""), None);
     }
 }

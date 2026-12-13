@@ -99,7 +99,8 @@
 - 配方格式见 [recipes/README.md](../recipes/README.md)。
 - 步骤可重复执行：带 `check` 的步骤若已满足就跳过，失败后能从断点继续。
 - 执行前向用户展示将要运行的全部命令，`curl | bash` 类步骤标注来源域名。
-- 需要 Node 的备用安装方式，由引擎用 fnm 安装满足版本要求的 Node。
+- `requires.runtime.node: ">=N"` 时，在安装 Agent 前加一步：从 nodejs.org 的 `index.tab` 找到最新的、主版本 ≥ N 的 LTS，下载对应架构的 tar.gz，按 `SHASUMS256.txt` 校验后解压到 `~/.local/share/wslagent/node`；npm 全局目录设为 `~/.local`，升级 Node 不会丢失已装的 Agent。环境里已有满足要求的 `node` 时跳过。其他运行环境暂不支持，会在规划阶段报错。
+- 配方在编译时打包进 `wslagent.exe`（`crates/core/build.rs`），单个 exe 即可使用；程序目录下有 `recipes/` 文件夹或设置了 `WSLAGENT_RECIPES` 时优先使用外部配方，方便调试和自定义。
 - `requires.systemd: true` 时，确保 `/etc/wsl.conf` 中 `[boot] systemd=true` 并重启实例。
 
 ### 隔离等级（写入 `/etc/wsl.conf`）
@@ -117,7 +118,9 @@ API Key 存入 Windows 凭据管理器（DPAPI 加密），启动 Agent 时以�
 ### NetConfig
 
 - 已实现：`--proxy` 把代理写入环境的 `/etc/profile.d/wslagent-proxy.sh`（`http_proxy` 等变量），所有登录 shell（包括安装步骤和 `wslagent run`）都会加载；设置保存在环境记录里。
-- 已知问题：Windows 代理软件开 TUN 模式时，WSL 镜像网络会把 TUN 网卡当作默认路由，环境内连接能建立但收不到数据。用 `--proxy` 指向代理软件的本地端口即可绕开。后续让 `doctor` 在环境内实测连通性并自动给出建议。
+- `wslagent env proxy <URL|none>` 修改已有环境的代理。
+- 已知问题：Windows 代理软件开 TUN 模式时，WSL 镜像网络会把 TUN 网卡当作默认路由，环境内连接能建立但收不到数据。用 `--proxy` 指向代理软件的本地端口即可绕开。
+- `doctor --network` 除了在 Windows 上直连各下载地址，还会在每个环境内用 curl 实际访问（经过环境的代理设置），并扫描 127.0.0.1 上常见的代理端口、读取 `.wslconfig` 的 `networkingMode`，失败时给出具体的修复命令。
 - 生成 `.wslconfig`，可选 `networkingMode=mirrored`、`autoProxy=true`。
 - 一键切换 apt / dnf / pacman / npm / pip 国内镜像。
 - 连通性诊断：逐个检测 GitHub、npm 和各 Agent 安装域名。
@@ -139,16 +142,16 @@ wslagent show <agent>
 wslagent install [<agent>...] [--env default] [--distro Ubuntu-24.04] [--isolation standard|permissive|strict]
                  [--user NAME] [--location DIR] [--proxy URL|none] [--web-download] [--reinstall] [--skip-onboard]
                  [--dry-run] [-y]
+wslagent update [<agent>...] [--env NAME]
 wslagent uninstall <agent>... [--env NAME] [--purge] [-y]
 wslagent run <agent> [--env NAME] [-- 参数...]
-wslagent env list | shell [NAME] | remove NAME [-y]
+wslagent env list | shell [NAME] | proxy [URL|none] [--env NAME] | remove NAME [-y]
 wslagent validate
 ```
 
 规划中：
 
 ```
-wslagent update [<agent>... | --all]
 wslagent env snapshot NAME / env restore NAME
 wslagent install ... --mirror tuna
 ```

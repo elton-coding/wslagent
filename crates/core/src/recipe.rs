@@ -200,10 +200,55 @@ pub fn load_file(path: &Path) -> Result<Recipe, RecipeError> {
         path: path.to_owned(),
         source,
     })?;
-    serde_norway::from_str(&text).map_err(|source| RecipeError::Parse {
+    parse(path, &text)
+}
+
+fn parse(path: &Path, text: &str) -> Result<Recipe, RecipeError> {
+    serde_norway::from_str(text).map_err(|source| RecipeError::Parse {
         path: path.to_owned(),
         source,
     })
+}
+
+/// Recipes compiled into this build: `(file name, YAML text)`.
+pub const BUILTIN: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/builtin_recipes.rs"));
+
+/// Where recipes come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A directory of `*.yaml` files.
+    Dir(PathBuf),
+    /// The recipes compiled into this build.
+    Builtin,
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Source::Dir(dir) => write!(f, "{}", dir.display()),
+            Source::Builtin => f.write_str("内置配方"),
+        }
+    }
+}
+
+impl Source {
+    /// `(path, YAML text)` of every recipe file, sorted by file name.
+    fn files(&self) -> Result<Vec<(PathBuf, String)>, RecipeError> {
+        match self {
+            Source::Builtin => Ok(BUILTIN
+                .iter()
+                .map(|(name, text)| (PathBuf::from(name), (*text).to_owned()))
+                .collect()),
+            Source::Dir(dir) => recipe_files(dir)?
+                .into_iter()
+                .map(|path| {
+                    std::fs::read_to_string(&path)
+                        .map(|text| (path.clone(), text))
+                        .map_err(|source| RecipeError::Io { path, source })
+                })
+                .collect(),
+        }
+    }
 }
 
 fn recipe_files(dir: &Path) -> Result<Vec<PathBuf>, RecipeError> {
@@ -221,60 +266,59 @@ fn recipe_files(dir: &Path) -> Result<Vec<PathBuf>, RecipeError> {
     Ok(files)
 }
 
-/// Load every recipe in `dir`, sorted by id. Stops at the first broken file;
-/// use [`validate_dir`] to get a full report instead.
-pub fn load_dir(dir: &Path) -> Result<Vec<Recipe>, RecipeError> {
-    let mut recipes = recipe_files(dir)?
+/// Load every recipe, sorted by id. Stops at the first broken file; use
+/// [`validate`] to get a full report instead.
+pub fn load(source: &Source) -> Result<Vec<Recipe>, RecipeError> {
+    let mut recipes = source
+        .files()?
         .iter()
-        .map(|p| load_file(p))
+        .map(|(path, text)| parse(path, text))
         .collect::<Result<Vec<_>, _>>()?;
     recipes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(recipes)
 }
 
-/// Locate the recipes directory: explicit path, then `$WSLAGENT_RECIPES`,
-/// then `recipes/` next to the executable, then `recipes/` in the current
-/// directory or any of its parents.
-pub fn find_recipes_dir(explicit: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = explicit {
-        return Some(dir.to_owned());
-    }
-    if let Some(dir) = std::env::var_os(RECIPES_DIR_ENV) {
-        return Some(PathBuf::from(dir));
-    }
-    let has_recipes = |dir: &Path| recipe_files(dir).is_ok_and(|f| !f.is_empty());
-    if let Some(exe_dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_owned))
-    {
-        let candidate = exe_dir.join("recipes");
-        if has_recipes(&candidate) {
-            return Some(candidate);
-        }
-    }
-    let cwd = std::env::current_dir().ok()?;
-    cwd.ancestors()
-        .map(|dir| dir.join("recipes"))
-        .find(|candidate| has_recipes(candidate))
+pub fn load_dir(dir: &Path) -> Result<Vec<Recipe>, RecipeError> {
+    load(&Source::Dir(dir.to_owned()))
 }
 
-/// A problem found by [`validate_dir`].
+/// Pick the recipe source: explicit directory, then `$WSLAGENT_RECIPES`,
+/// then a `recipes/` folder next to the executable (lets users add or
+/// override recipes without rebuilding), then the built-in recipes.
+pub fn find_source(explicit: Option<&Path>) -> Source {
+    if let Some(dir) = explicit {
+        return Source::Dir(dir.to_owned());
+    }
+    if let Some(dir) = std::env::var_os(RECIPES_DIR_ENV) {
+        return Source::Dir(PathBuf::from(dir));
+    }
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("recipes")))
+        .filter(|d| recipe_files(d).is_ok_and(|f| !f.is_empty()));
+    match beside_exe {
+        Some(dir) => Source::Dir(dir),
+        None => Source::Builtin,
+    }
+}
+
+/// A problem found by [`validate`].
 #[derive(Debug, Clone, Serialize)]
 pub struct Issue {
     pub file: String,
     pub message: String,
 }
 
-/// Parse and check every recipe in `dir`, collecting all problems.
-pub fn validate_dir(dir: &Path) -> Result<Vec<Issue>, RecipeError> {
+/// Parse and check every recipe, collecting all problems.
+pub fn validate(source: &Source) -> Result<Vec<Issue>, RecipeError> {
     let mut issues = Vec::new();
     let mut loaded = Vec::new();
-    for path in recipe_files(dir)? {
+    for (path, text) in source.files()? {
         let file = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        match load_file(&path) {
+        match parse(&path, &text) {
             Ok(recipe) => {
                 let stem = path
                     .file_stem()
@@ -308,6 +352,10 @@ pub fn validate_dir(dir: &Path) -> Result<Vec<Issue>, RecipeError> {
         }
     }
     Ok(issues)
+}
+
+pub fn validate_dir(dir: &Path) -> Result<Vec<Issue>, RecipeError> {
+    validate(&Source::Dir(dir.to_owned()))
 }
 
 /// Rules that only need a single recipe. `stem` is the file name without extension.

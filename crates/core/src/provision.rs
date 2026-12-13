@@ -150,6 +150,56 @@ pub fn is_valid_proxy(url: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".:@_-/%[]".contains(c))
 }
 
+/// Root script that writes (or, with `None`, removes) the environment's proxy settings.
+pub fn proxy_setup_script(proxy: Option<&str>) -> String {
+    match proxy {
+        Some(url) => proxy_script(url),
+        None => format!("rm -f {PROXY_PROFILE}\n"),
+    }
+}
+
+/// Script that checks HTTPS access to each host from inside the environment,
+/// in parallel. Prints `PROXY <url>` and then `OK <host>` or `FAIL <host>`
+/// per host. Any HTTP response counts as reachable.
+pub fn network_probe_script(hosts: &[String]) -> String {
+    let hosts: Vec<String> = hosts
+        .iter()
+        .filter(|h| {
+            !h.is_empty()
+                && h.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        })
+        .cloned()
+        .collect();
+    format!(
+        r#"echo "PROXY ${{https_proxy:-}}"
+for h in {}; do
+  ( if curl -sS -o /dev/null -m 10 "https://$h" 2>/dev/null; then echo "OK $h"; else echo "FAIL $h"; fi ) &
+done
+wait
+"#,
+        hosts.join(" ")
+    )
+}
+
+/// Parse [`network_probe_script`] output into (proxy, reachable, unreachable).
+pub fn parse_network_probe(output: &str) -> (Option<String>, Vec<String>, Vec<String>) {
+    let (mut proxy, mut ok, mut failed) = (None, Vec::new(), Vec::new());
+    for line in output.lines().map(str::trim) {
+        if let Some(p) = line.strip_prefix("PROXY") {
+            let p = p.trim();
+            proxy = (!p.is_empty()).then(|| p.to_owned());
+        } else if let Some(h) = line.strip_prefix("OK ") {
+            ok.push(h.to_owned());
+        } else if let Some(h) = line.strip_prefix("FAIL ") {
+            failed.push(h.to_owned());
+        }
+    }
+    ok.sort();
+    failed.sort();
+    (proxy, ok, failed)
+}
+
 fn proxy_script(proxy: &str) -> String {
     let url = shell_quote(proxy);
     format!(
@@ -165,6 +215,8 @@ fn proxy_script(proxy: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Setup,
+    /// Language runtimes (Node.js) shared by the agents that need them.
+    Runtime,
     Install,
     PostInstall,
     Verify,
@@ -224,8 +276,8 @@ pub struct Plan {
 pub enum PlanError {
     #[error("没有选择任何 Agent")]
     NothingSelected,
-    #[error("{agent} 需要预先安装运行环境（{runtimes}），当前版本还不支持自动安装")]
-    UnsupportedRuntime { agent: String, runtimes: String },
+    #[error("{agent} 需要运行环境 {runtime}，目前只能自动安装 Node.js（写法如 node: \">=20\"）")]
+    UnsupportedRuntime { agent: String, runtime: String },
 }
 
 /// Build the plan that installs `recipes` into the environment `opts.env`.
@@ -233,21 +285,7 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
     if recipes.is_empty() {
         return Err(PlanError::NothingSelected);
     }
-    for recipe in recipes {
-        if !recipe.requires.runtime.is_empty() {
-            let runtimes = recipe
-                .requires
-                .runtime
-                .iter()
-                .map(|(name, version)| format!("{name} {version}"))
-                .collect::<Vec<_>>()
-                .join("、");
-            return Err(PlanError::UnsupportedRuntime {
-                agent: recipe.name.clone(),
-                runtimes,
-            });
-        }
-    }
+    let node_major = node_requirement(recipes)?;
 
     let instance = instance_name(&opts.env);
     let mut steps = Vec::new();
@@ -281,7 +319,7 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         None => steps.push(root_step(
             "检查网络代理设置",
             "不使用代理".to_owned(),
-            format!("rm -f {PROXY_PROFILE}\n"),
+            proxy_setup_script(None),
         )),
     }
     steps.push(root_step(
@@ -318,6 +356,25 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         "重启实例，使配置生效".to_owned(),
         vec!["--terminate".to_owned(), instance.clone()],
     ));
+
+    if let Some(major) = node_major {
+        steps.push(Step {
+            phase: Phase::Runtime,
+            agent: None,
+            title: format!("安装 Node.js（≥ {major}）"),
+            display: format!(
+                "从 nodejs.org 下载 Node.js LTS 到 {NODE_HOME}，校验 SHA-256；已有合适版本时跳过"
+            ),
+            action: Action::Shell {
+                as_root: false,
+                script: as_user(None, &BTreeMap::new(), &node_install_script(major)),
+                interactive: false,
+            },
+            // The script skips the download itself when Node.js is new enough,
+            // but always (re)applies the npm prefix and PATH settings.
+            check: None,
+        });
+    }
 
     let mut installed_checks = BTreeMap::new();
     let mut deferred = Vec::new();
@@ -400,6 +457,89 @@ fn agent_steps(
     steps.push(user_step(Phase::Verify, title, &recipe.verify, false, None));
 }
 
+/// Where WSLAgent installs Node.js for the user (`~/.local/share/wslagent/node`).
+pub const NODE_HOME: &str = "~/.local/share/wslagent/node";
+
+/// The highest Node.js major version any selected recipe asks for, or an
+/// error for runtimes WSLAgent cannot install.
+fn node_requirement(recipes: &[&Recipe]) -> Result<Option<u32>, PlanError> {
+    let mut major = None;
+    for recipe in recipes {
+        for (name, version) in &recipe.requires.runtime {
+            let parsed = (name == "node").then(|| parse_min_major(version)).flatten();
+            let Some(m) = parsed else {
+                return Err(PlanError::UnsupportedRuntime {
+                    agent: recipe.name.clone(),
+                    runtime: format!("{name} {version}"),
+                });
+            };
+            major = major.max(Some(m));
+        }
+    }
+    Ok(major)
+}
+
+/// `">=20"`, `">= 20.3"` or `"20"` → 20.
+fn parse_min_major(spec: &str) -> Option<u32> {
+    let spec = spec.trim();
+    let spec = spec.strip_prefix(">=").unwrap_or(spec).trim();
+    let spec = spec.strip_prefix('v').unwrap_or(spec);
+    spec.split('.').next()?.parse().ok()
+}
+
+/// Unless `node` (at least version `major`) is already on PATH, download the
+/// newest Node.js LTS release (at least `major`) from nodejs.org, verify it
+/// against SHASUMS256.txt and unpack it into [`NODE_HOME`]. Then, always,
+/// point global npm packages at `~/.local` (they survive Node upgrades and
+/// land on PATH via `~/.local/bin`) and put Node on PATH in `~/.profile`.
+fn node_install_script(major: u32) -> String {
+    format!(
+        r#"set -euo pipefail
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "不支持的 CPU 架构：$(uname -m)" >&2; exit 1 ;;
+esac
+dest="$HOME/.local/share/wslagent/node"
+have=$(node -v 2>/dev/null || true)
+have=${{have#v}}
+if [ -n "$have" ] && [ "${{have%%.*}}" -ge {major} ]; then
+  echo "已有 Node.js v$have，跳过下载"
+else
+base=https://nodejs.org/dist
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# index.tab 按版本从新到旧排列；第 10 列是 LTS 代号，非 LTS 为 "-"。
+# 先存成文件再查找：awk 找到后提前退出，直接接管道会让 curl 写入失败。
+curl -fsSL -o "$tmp/index.tab" "$base/index.tab"
+ver=$(awk -F'\t' -v min={major} '
+  NR > 1 {{ split(substr($1, 2), p, "."); if (p[1] + 0 < min) next
+           if ($10 != "-") {{ print $1; found = 1; exit }}
+           if (any == "") any = $1 }}
+  END {{ if (!found && any != "") print any }}' "$tmp/index.tab")
+if [ -z "$ver" ]; then echo "nodejs.org 上没有找到 ≥ {major} 的 Node.js 版本" >&2; exit 1; fi
+file="node-$ver-linux-$arch.tar.gz"
+echo "下载 Node.js $ver ($file)"
+curl -fsSL -o "$tmp/$file" "$base/$ver/$file"
+curl -fsSL -o "$tmp/SHASUMS256.all" "$base/$ver/SHASUMS256.txt"
+grep "  $file\$" "$tmp/SHASUMS256.all" > "$tmp/SHASUMS256.txt"
+(cd "$tmp" && sha256sum -c --quiet SHASUMS256.txt)
+rm -rf "$dest.new"
+mkdir -p "$dest.new"
+tar -xzf "$tmp/$file" -C "$dest.new" --strip-components=1
+"$dest.new/bin/node" -v >/dev/null   # 确认能运行（依赖库齐全）再替换旧版本
+rm -rf "$dest"
+mv "$dest.new" "$dest"
+fi
+export PATH="$dest/bin:$PATH"
+npm config set prefix "$HOME/.local"
+line='export PATH="$HOME/.local/bin:$HOME/.local/share/wslagent/node/bin:$PATH"'
+grep -qF "$line" "$HOME/.profile" 2>/dev/null || printf '\n# 由 WSLAgent 添加\n%s\n' "$line" >> "$HOME/.profile"
+echo "Node.js $(node -v)，npm $(npm -v)"
+"#
+    )
+}
+
 fn setup_wsl_step(title: String, args: Vec<String>) -> Step {
     Step {
         phase: Phase::Setup,
@@ -432,6 +572,19 @@ fn package_list(recipes: &[&Recipe], manager: &str) -> Vec<String> {
     let mut pkgs: Vec<String> = BASE_PACKAGES.iter().map(|p| (*p).to_owned()).collect();
     if manager == "apk" {
         pkgs.push("shadow".to_owned()); // provides useradd on Alpine
+    }
+    if recipes
+        .iter()
+        .any(|r| r.requires.runtime.contains_key("node"))
+    {
+        // tar/gzip unpack Node.js; recent Node.js builds link against libatomic.
+        pkgs.extend(["tar".to_owned(), "gzip".to_owned()]);
+        let libatomic = match manager {
+            "apt" | "zypper" => Some("libatomic1"),
+            "dnf" | "apk" => Some("libatomic"),
+            _ => None, // pacman: part of gcc-libs, always installed
+        };
+        pkgs.extend(libatomic.map(str::to_owned));
     }
     for recipe in recipes {
         let lists = recipe.requires.packages.get(manager).into_iter().chain(
@@ -518,15 +671,25 @@ pub fn wsl_conf(isolation: Isolation, user: &str) -> String {
 
 /// Wrap a recipe command with PATH and environment setup, run from `$HOME`.
 pub fn agent_script(recipe: &Recipe, command: &str) -> String {
-    let mut paths = vec!["$HOME/.local/bin".to_owned(), "$HOME/bin".to_owned()];
-    if let Some(path) = &recipe.path {
+    as_user(recipe.path.as_deref(), &recipe.install.env, command)
+}
+
+/// Wrap a command run as the environment's user: PATH covers `~/.local/bin`,
+/// `~/bin`, the WSLAgent-managed Node.js and `extra_path`.
+fn as_user(extra_path: Option<&str>, env: &BTreeMap<String, String>, command: &str) -> String {
+    let mut paths = vec![
+        "$HOME/.local/bin".to_owned(),
+        "$HOME/bin".to_owned(),
+        NODE_HOME.replacen('~', "$HOME", 1) + "/bin",
+    ];
+    if let Some(path) = extra_path {
         paths.push(path.replacen('~', "$HOME", 1));
     }
     let mut script = format!(
         "set -o pipefail\nexport PATH=\"{}:$PATH\"\n",
         paths.join(":")
     );
-    for (key, value) in &recipe.install.env {
+    for (key, value) in env {
         if !value.is_empty() {
             script.push_str(&format!("export {key}={}\n", shell_quote(value)));
         }
@@ -548,6 +711,27 @@ pub fn launch_script(recipe: &Recipe, args: &[String]) -> String {
         command.push_str(&shell_quote(arg));
     }
     agent_script(recipe, &command).replacen("cd \"$HOME\"\n", "", 1)
+}
+
+/// Script that updates an agent to the latest version: the recipe's `update`
+/// command, or its install steps again when it has none (the official
+/// installers fetch the latest release). Ends with `verify`, which prints the
+/// new version for most agents.
+pub fn update_script(recipe: &Recipe) -> String {
+    let commands: Vec<&str> = match &recipe.update {
+        Some(update) => vec![update.as_str()],
+        None => recipe
+            .install
+            .steps
+            .iter()
+            .filter(|s| !s.interactive)
+            .map(|s| s.run.as_str())
+            .collect(),
+    };
+    agent_script(
+        recipe,
+        &format!("set -e\n{}\n{}", commands.join("\n"), recipe.verify),
+    )
 }
 
 /// Script that uninstalls an agent, or `None` when the recipe has no
@@ -645,8 +829,29 @@ pub struct AgentRecord {
 }
 
 impl EnvRecord {
+    /// Record that an agent was (re)installed or updated just now.
+    pub fn touch_agent(&mut self, agent: &str) {
+        self.agents.insert(
+            agent.to_owned(),
+            AgentRecord {
+                installed_at_unix: now_unix(),
+            },
+        );
+    }
+
     /// Merge a successfully executed plan into the existing record (if any).
     pub fn after_install(existing: Option<EnvRecord>, plan: &Plan) -> EnvRecord {
+        let mut record = Self::with_settings(existing, plan);
+        for agent in &plan.agents {
+            record.touch_agent(agent);
+        }
+        record
+    }
+
+    /// The environment's settings from `plan` (user, isolation, proxy), with
+    /// the installed agents unchanged. Saved before a plan runs, so a failed
+    /// install still remembers e.g. `--proxy` when the user runs it again.
+    pub fn with_settings(existing: Option<EnvRecord>, plan: &Plan) -> EnvRecord {
         let mut record = existing.unwrap_or_else(|| EnvRecord {
             env: plan.env.clone(),
             instance: plan.instance.clone(),
@@ -663,14 +868,6 @@ impl EnvRecord {
         record.isolation = plan.isolation;
         record.proxy = plan.proxy.clone();
         record.wslagent_version = env!("CARGO_PKG_VERSION").to_owned();
-        for agent in &plan.agents {
-            record.agents.insert(
-                agent.clone(),
-                AgentRecord {
-                    installed_at_unix: now_unix(),
-                },
-            );
-        }
         record
     }
 }
@@ -888,6 +1085,18 @@ verified_at: 2026-12-02
     }
 
     #[test]
+    fn network_probe_round_trip() {
+        let script = network_probe_script(&["github.com".into(), "bad host;rm".into()]);
+        assert!(script.contains("for h in github.com; do"));
+        let (proxy, ok, failed) =
+            parse_network_probe("PROXY http://127.0.0.1:10808\nOK b.com\nFAIL c.com\nOK a.com\n");
+        assert_eq!(proxy.as_deref(), Some("http://127.0.0.1:10808"));
+        assert_eq!(ok, ["a.com", "b.com"]);
+        assert_eq!(failed, ["c.com"]);
+        assert_eq!(parse_network_probe("PROXY \n").0, None);
+    }
+
+    #[test]
     fn proxy_urls_are_validated() {
         assert!(is_valid_proxy("http://127.0.0.1:10808"));
         assert!(is_valid_proxy("socks5h://user:pass@proxy.local:1080"));
@@ -955,17 +1164,93 @@ verified_at: 2026-12-02
     }
 
     #[test]
-    fn rejects_empty_selection_and_runtime_requirements() {
+    fn rejects_empty_selection_and_unknown_runtimes() {
         assert!(matches!(
             plan(&[], &opts(), false),
             Err(PlanError::NothingSelected)
         ));
         let mut r = recipe("alpha", "bzip2");
-        r.requires.runtime.insert("node".into(), ">=20".into());
+        r.requires.runtime.insert("python".into(), ">=3.12".into());
         assert!(matches!(
             plan(&[&r], &opts(), false),
             Err(PlanError::UnsupportedRuntime { .. })
         ));
+    }
+
+    #[test]
+    fn node_runtime_is_installed_once_before_agents() {
+        let mut a = recipe("alpha", "bzip2");
+        a.requires.runtime.insert("node".into(), ">=20".into());
+        let mut b = recipe("beta", "jq");
+        b.requires.runtime.insert("node".into(), ">= 22.3".into());
+        let c = recipe("gamma", "jq");
+        let p = plan(&[&a, &b, &c], &opts(), true).unwrap();
+        let runtime: Vec<&Step> = p
+            .steps
+            .iter()
+            .filter(|s| s.phase == Phase::Runtime)
+            .collect();
+        assert_eq!(runtime.len(), 1);
+        assert_eq!(runtime[0].title, "安装 Node.js（≥ 22）");
+        let first_install = p
+            .steps
+            .iter()
+            .position(|s| s.phase == Phase::Install)
+            .unwrap();
+        let runtime_at = p
+            .steps
+            .iter()
+            .position(|s| s.phase == Phase::Runtime)
+            .unwrap();
+        assert!(runtime_at < first_install);
+        assert!(runtime[0].check.is_none());
+        let Action::Shell {
+            script, as_root, ..
+        } = &runtime[0].action
+        else {
+            panic!("runtime step should be a shell step");
+        };
+        assert!(!as_root);
+        assert!(script.contains("-v min=22") && script.contains("sha256sum -c"));
+        assert!(script.contains("-ge 22 ]; then"));
+        // Configuration runs even when the download is skipped.
+        let after_download = &script[script.find("\nfi\n").unwrap()..];
+        assert!(after_download.contains("npm config set prefix"));
+        assert!(package_list(&[&a], "apt").contains(&"tar".to_owned()));
+        assert!(package_list(&[&a], "apt").contains(&"libatomic1".to_owned()));
+        assert!(package_list(&[&a], "dnf").contains(&"libatomic".to_owned()));
+        assert!(!package_list(&[&c], "apt").contains(&"tar".to_owned()));
+
+        assert!(
+            plan(&[&c], &opts(), true)
+                .unwrap()
+                .steps
+                .iter()
+                .all(|s| s.phase != Phase::Runtime)
+        );
+    }
+
+    #[test]
+    fn min_major_parsing() {
+        assert_eq!(parse_min_major(">=20"), Some(20));
+        assert_eq!(parse_min_major(">= 22.3.1"), Some(22));
+        assert_eq!(parse_min_major("v18"), Some(18));
+        assert_eq!(parse_min_major("^20"), None);
+        assert_eq!(parse_min_major("lts"), None);
+    }
+
+    #[test]
+    fn update_script_prefers_update_command() {
+        let mut r = recipe("demo", "bzip2");
+        let reinstall = update_script(&r);
+        assert!(
+            reinstall
+                .contains("curl -fsSL https://get.example.com/demo.sh | bash\ndemo --version\n")
+        );
+        r.update = Some("demo self-update".into());
+        let s = update_script(&r);
+        assert!(s.contains("set -e\ndemo self-update\ndemo --version\n"));
+        assert!(!s.contains("get.example.com"));
     }
 
     #[test]
@@ -1012,7 +1297,9 @@ verified_at: 2026-12-02
         r.install.env.insert("EMPTY".into(), String::new());
         r.install.env.insert("MODE".into(), "it's".into());
         let s = agent_script(&r, "demo --version");
-        assert!(s.contains("export PATH=\"$HOME/.local/bin:$HOME/bin:$HOME/.demo/bin:$PATH\""));
+        assert!(s.contains(
+            "export PATH=\"$HOME/.local/bin:$HOME/bin:$HOME/.local/share/wslagent/node/bin:$HOME/.demo/bin:$PATH\""
+        ));
         assert!(s.contains(r"export MODE='it'\''s'"));
         assert!(!s.contains("EMPTY"));
         assert!(s.ends_with("demo --version\n"));

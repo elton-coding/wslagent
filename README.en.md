@@ -54,7 +54,7 @@ Each agent still needs its own account, subscription or API key; WSLAgent only i
 
 ## Try it now
 
-The CLI can already check your machine, install, launch and manage agents. Build it with [Rust](https://rustup.rs):
+The CLI can already check your machine, install, launch, update and manage agents. It is a single `wslagent.exe` with the agent recipes built in. Once the first version is published you can download it from [Releases](../../releases); for now, build it with [Rust](https://rustup.rs):
 
 ```powershell
 git clone https://github.com/elton-coding/wslagent.git
@@ -63,11 +63,12 @@ cargo build --release      # target\release\wslagent.exe
 ```
 
 ```powershell
-wslagent doctor                          # preflight checks (--network also probes download hosts)
+wslagent doctor                          # preflight checks (--network also probes download hosts from Windows and inside each environment)
 wslagent list                            # available agents and where they are installed
 wslagent install                         # pick agents from a numbered list (e.g. 1,3,5)
 wslagent install claude-code codex       # or name them directly
 wslagent run claude-code                 # start an agent in ~/workspace
+wslagent update                          # update every agent in the environment (or name them: update codex)
 wslagent env shell                       # open a Linux shell
 wslagent install openclaw --env assistant --isolation strict   # separate, strictly isolated environment
 wslagent env list                        # environments and their agents
@@ -75,7 +76,9 @@ wslagent uninstall codex                 # remove an agent (--purge also removes
 wslagent env remove assistant            # delete a whole environment
 ```
 
-Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host.
+Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). `wslagent env proxy <URL|none>` changes it for an existing environment. With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host. Not sure? `wslagent doctor --network` tests access from inside each environment, looks for common local proxy ports (Clash 7890, v2rayN 10808, …) and prints the command to fix it.
+
+Agents that need Node.js (such as the npm-installed Gemini CLI) get the official Node.js LTS from nodejs.org, checksum-verified, installed into the environment automatically.
 
 Every install shows the full list of steps and commands first; `--dry-run` only shows them. Re-running an interrupted install skips what is already done.
 
@@ -92,7 +95,7 @@ A packaged GUI and `winget install WSLAgent` are planned.
 - [ ] **v0.1** CLI: preflight, WSL install, Ubuntu, first agent recipes
 - [ ] **v0.2** GUI wizard, mirrors and proxy, Windows Terminal integration, credential storage
 - [ ] **v0.3** More distros, isolation levels, snapshots
-- [ ] **v0.4** Online recipe registry, community contributions, unified update/uninstall
+- [ ] **v0.4** Online recipe registry, community contributions, complete uninstall support
 - [ ] **v1.0** Code signing, winget / Scoop, localization
 
 See [docs/design.md](docs/design.md) for the design (Chinese).

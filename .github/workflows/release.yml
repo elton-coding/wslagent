@@ -1,0 +1,54 @@
+name: Release
+
+# Push a tag like v0.1.0 to build wslagent.exe and publish a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches version
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'wslagent' | Select-Object -ExpandProperty version
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match Cargo version $version"
+          }
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release -p wslagent
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "wslagent-${{ github.ref_name }}-windows-x64"
+          New-Item -ItemType Directory dist/$name | Out-Null
+          Copy-Item target/release/wslagent.exe, README.md, README.en.md, LICENSE dist/$name
+          Compress-Archive dist/$name/* dist/$name.zip
+          Copy-Item target/release/wslagent.exe dist/wslagent.exe
+          Get-FileHash dist/$name.zip, dist/wslagent.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $name = "wslagent-${{ github.ref_name }}-windows-x64"
+          gh release create "${{ github.ref_name }}" `
+            "dist/$name.zip" dist/wslagent.exe dist/SHA256SUMS.txt `
+            --title "WSLAgent ${{ github.ref_name }}" --generate-notes

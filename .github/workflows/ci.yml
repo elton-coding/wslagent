@@ -24,4 +24,4 @@ jobs:
       - name: Test
         run: cargo test
       - name: Validate recipes
-        run: cargo run -p wslagent -- validate
+        run: cargo run -p wslagent -- validate --recipes recipes

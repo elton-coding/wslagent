@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use wslagent_core::preflight::{self, Status};
 use wslagent_core::recipe::{self, Recipe};
@@ -14,7 +14,7 @@ mod manage;
     about = "在 Windows 上一键搭建 WSL2 环境，安装并管理 Linux 版 AI Agent"
 )]
 struct Cli {
-    /// 配方目录（默认依次查找 $WSLAGENT_RECIPES、程序所在目录和当前目录下的 recipes/）
+    /// 配方目录（默认依次查找 $WSLAGENT_RECIPES、程序所在目录下的 recipes/，都没有时使用内置配方）
     #[arg(long, global = true, value_name = "DIR")]
     recipes: Option<PathBuf>,
 
@@ -26,7 +26,7 @@ struct Cli {
 enum Command {
     /// 体检：检查本机是否满足运行 WSL2 和 Agent 的条件
     Doctor {
-        /// 同时检测各 Agent 下载地址能否直连
+        /// 同时检测各 Agent 下载地址能否访问（Windows 上和每个环境内部），并查找本机代理
         #[arg(long)]
         network: bool,
         /// 以 JSON 输出
@@ -49,6 +49,8 @@ enum Command {
     },
     /// 安装 Agent（可选多个）；默认装进共用环境 default，不存在时自动创建
     Install(manage::InstallArgs),
+    /// 把 Agent 更新到最新版本
+    Update(manage::UpdateArgs),
     /// 从环境中卸载 Agent
     Uninstall(manage::UninstallArgs),
     /// 启动已安装的 Agent；-- 之后的参数原样传给 Agent
@@ -83,53 +85,61 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
-    let recipes_dir = || -> Result<PathBuf> {
-        recipe::find_recipes_dir(cli.recipes.as_deref())
-            .context("找不到配方目录 recipes/，可用 --recipes 指定")
+    let source = recipe::find_source(cli.recipes.as_deref());
+    let recipes = || -> Result<Vec<Recipe>> {
+        recipe::load(&source).with_context(|| format!("无法加载配方（{source}）"))
     };
     match &cli.command {
         Command::Doctor { network, json } => {
             let hosts = if *network {
-                network_hosts(&recipes_dir()?)?
+                network_hosts(&recipes()?)
             } else {
                 Vec::new()
             };
-            doctor(hosts, *json)
+            doctor(hosts, *network, *json)
         }
-        Command::List { all, json } => list(&recipes_dir()?, *all, *json),
-        Command::Show { id } => show(&recipes_dir()?, id),
-        Command::Install(args) => manage::install(&recipes_dir()?, args),
-        Command::Uninstall(args) => manage::uninstall(&recipes_dir()?, args),
-        Command::Run { id, env, args } => manage::run(&recipes_dir()?, id, env.as_deref(), args),
+        Command::List { all, json } => list(recipes()?, *all, *json),
+        Command::Show { id } => show(&recipes()?, id),
+        Command::Install(args) => manage::install(&recipes()?, args),
+        Command::Update(args) => manage::update(&recipes()?, args),
+        Command::Uninstall(args) => manage::uninstall(&recipes()?, args),
+        Command::Run { id, env, args } => manage::run(&recipes()?, id, env.as_deref(), args),
         Command::Env { command } => manage::env(command),
-        Command::Validate => validate(&recipes_dir()?),
+        Command::Validate => validate(&source),
     }
 }
 
-fn network_hosts(dir: &Path) -> Result<Vec<String>> {
-    let mut hosts: Vec<String> = recipe::load_dir(dir)?
+fn network_hosts(recipes: &[Recipe]) -> Vec<String> {
+    let mut hosts: Vec<String> = recipes
         .iter()
         .filter(|r| r.is_listed_by_default())
         .flat_map(Recipe::install_hosts)
-        .chain(["github.com".to_owned(), "registry.npmjs.org".to_owned()])
+        .chain(["github.com", "registry.npmjs.org", "nodejs.org"].map(String::from))
         .collect();
     hosts.sort();
     hosts.dedup();
-    Ok(hosts)
+    hosts
 }
 
-fn doctor(network_hosts: Vec<String>, json: bool) -> Result<ExitCode> {
+fn doctor(network_hosts: Vec<String>, network: bool, json: bool) -> Result<ExitCode> {
     if !json {
         println!("WSLAgent 环境体检\n");
     }
-    let report = preflight::run(&preflight::Options { network_hosts });
+    let mut report = preflight::run(&preflight::Options {
+        network_hosts: network_hosts.clone(),
+    });
+    if network {
+        report
+            .checks
+            .extend(manage::env_network_checks(&network_hosts));
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         let width = report
             .checks
             .iter()
-            .map(|c| display_width(c.title))
+            .map(|c| display_width(&c.title))
             .max()
             .unwrap_or(0);
         for check in &report.checks {
@@ -139,7 +149,7 @@ fn doctor(network_hosts: Vec<String>, json: bool) -> Result<ExitCode> {
                 Status::Fail => "✘",
                 Status::Info => "·",
             };
-            println!("  {mark} {}  {}", pad(check.title, width), check.detail);
+            println!("  {mark} {}  {}", pad(&check.title, width), check.detail);
             if let Some(fix) = &check.fix {
                 println!("    {}  修复：{fix}", pad("", width));
             }
@@ -159,8 +169,8 @@ fn doctor(network_hosts: Vec<String>, json: bool) -> Result<ExitCode> {
     })
 }
 
-fn list(dir: &Path, all: bool, json: bool) -> Result<ExitCode> {
-    let recipes: Vec<Recipe> = recipe::load_dir(dir)?
+fn list(recipes: Vec<Recipe>, all: bool, json: bool) -> Result<ExitCode> {
+    let recipes: Vec<Recipe> = recipes
         .into_iter()
         .filter(|r| all || r.is_listed_by_default())
         .collect();
@@ -216,8 +226,7 @@ fn print_table(header: &[String], rows: &[Vec<String>]) {
     }
 }
 
-fn show(dir: &Path, id: &str) -> Result<ExitCode> {
-    let recipes = recipe::load_dir(dir)?;
+fn show(recipes: &[Recipe], id: &str) -> Result<ExitCode> {
     let Some(r) = recipes.iter().find(|r| r.id == id) else {
         let ids: Vec<&str> = recipes.iter().map(|r| r.id.as_str()).collect();
         bail!("没有 id 为 {id} 的 Agent。可选：{}", ids.join(", "));
@@ -288,11 +297,11 @@ fn show(dir: &Path, id: &str) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn validate(dir: &Path) -> Result<ExitCode> {
-    let issues = recipe::validate_dir(dir)?;
+fn validate(source: &recipe::Source) -> Result<ExitCode> {
+    let issues = recipe::validate(source)?;
     if issues.is_empty() {
-        let count = recipe::load_dir(dir)?.len();
-        println!("{count} 个配方全部通过校验（{}）", dir.display());
+        let count = recipe::load(source)?.len();
+        println!("{count} 个配方全部通过校验（{source}）");
         return Ok(ExitCode::SUCCESS);
     }
     for issue in &issues {

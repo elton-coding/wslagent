@@ -37,7 +37,7 @@ WSLAgent 的安装引擎只读取这些配方，不在代码里写死任何 Agen
 | `notes` | 否 | 需要提醒用户的事项 |
 | `requires.packages` | 否 | 按包管理器（`apt` / `dnf` / `pacman` / `apk`）列出的系统依赖 |
 | `requires.optional_packages` | 否 | 可选依赖，`reason` 说明用途 |
-| `requires.runtime` | 否 | 运行时版本要求，如 `node: ">=22"` |
+| `requires.runtime` | 否 | 运行时版本要求。目前支持 `node: ">=N"`：WSLAgent 会自动安装 Node.js LTS（主版本 ≥ N），npm 全局包装到 `~/.local` |
 | `requires.systemd` | 否 | 为 `true` 时，引擎确保 `/etc/wsl.conf` 中开启 systemd |
 | `install.steps` | 是 | 按顺序执行的命令，以普通用户身份运行 |
 | `install.post_install` | 否 | 安装后步骤，`interactive: true` 表示需要在终端里与用户交互 |
@@ -45,7 +45,7 @@ WSLAgent 的安装引擎只读取这些配方，不在代码里写死任何 Agen
 | `bin` / `path` | 是 / 否 | 可执行文件名，以及需要加入 PATH 的目录 |
 | `verify` | 是 | 安装是否成功的检查命令（退出码为 0 即成功） |
 | `doctor` / `health` | 否 | 自带的诊断、健康检查命令 |
-| `update` / `uninstall` / `purge` | 否 | 更新、卸载、彻底清除（含配置）命令 |
+| `update` / `uninstall` / `purge` | 否 | 更新、卸载、彻底清除（含配置）命令。没有 `update` 时，`wslagent update` 会重新运行安装步骤 |
 | `auth.interactive` | 否 | 交互式登录方式说明 |
 | `auth.env` | 否 | 可注入的凭据环境变量，由 WSLAgent 存放在 Windows 凭据管理器中 |
 | `launch` | 是 | 启动命令 |

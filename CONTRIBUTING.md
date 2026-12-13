@@ -23,7 +23,8 @@ Agent 的安装方式变化很快，配方是最需要社区维护的部分。
 
 4. 更新 `verified_at` 为验证当天的日期。
 5. 不确定的内容用 `# TODO:` 注释说明，不要猜。注意：YAML 里以 `TODO:` 开头的字符串要加引号，否则会被解析成键值对。
-6. 运行 `cargo run -p wslagent -- validate` 校验格式（CI 也会执行）。
+6. 运行 `cargo run -p wslagent -- validate --recipes recipes` 校验格式（CI 也会执行）。
+7. 配方会在编译时打包进 `wslagent.exe`。想用改过的配方实际安装，可以直接 `cargo run -p wslagent -- install <agent>`（会重新打包），或者用 `--recipes recipes` 指定目录。
 
 ## 代码贡献
 
@@ -33,8 +34,8 @@ Agent 的安装方式变化很快，配方是最需要社区维护的部分。
 
 | 目录 | 内容 |
 |---|---|
-| `crates/core` | 核心引擎：配方加载与校验（`recipe`）、`wsl.exe` 封装（`wsl`）、环境体检（`preflight`）、环境创建与 Agent 安装（`provision`） |
-| `crates/cli` | 命令行 `wslagent`；`manage.rs` 是 install / uninstall / run / env 命令 |
+| `crates/core` | 核心引擎：配方加载与校验（`recipe`，`build.rs` 把 `recipes/` 打包进程序）、`wsl.exe` 封装（`wsl`）、环境体检（`preflight`）、环境创建与 Agent 安装（`provision`） |
+| `crates/cli` | 命令行 `wslagent`；`manage.rs` 是 install / update / uninstall / run / env 命令 |
 
 本地开发需要 Rust stable 和 Visual Studio 生成工具（MSVC）。提交前请确保以下命令都通过：
 
@@ -43,6 +44,12 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## 发布
+
+1. 修改根目录 `Cargo.toml` 里的 `version`，提交。
+2. 打标签并推送：`git tag v0.1.0`、`git push origin v0.1.0`。
+3. [release.yml](.github/workflows/release.yml) 会构建 `wslagent.exe`，连同 zip 包和 SHA256SUMS 发布到 GitHub Releases。标签必须与版本号一致。
 
 ## 提交规范
 

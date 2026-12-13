@@ -97,7 +97,9 @@ flowchart LR
 
 ## 现在就能试
 
-命令行版本已经可以体检、安装、启动和管理 Agent。需要先安装 [Rust](https://rustup.rs)，然后编译：
+命令行版本已经可以体检、安装、启动、更新和管理 Agent。程序只有一个 `wslagent.exe`，Agent 配方已经内置在里面。
+
+发布正式版本后可以直接从 [Releases](../../releases) 下载；现在需要先安装 [Rust](https://rustup.rs)，然后自己编译：
 
 ```powershell
 git clone https://github.com/elton-coding/wslagent.git
@@ -106,12 +108,13 @@ cargo build --release      # 生成 target\release\wslagent.exe
 ```
 
 ```powershell
-wslagent doctor                          # 环境体检；加 --network 检测各 Agent 下载地址能否直连
+wslagent doctor                          # 环境体检；加 --network 检测 Windows 和各环境内能否访问下载地址
 wslagent list                            # 列出可安装的 Agent，以及装在哪个环境
 wslagent install                         # 从列表里选择要安装的 Agent（输入编号，如 1,3,5）
 wslagent install claude-code codex       # 或直接指定，可以写多个
 wslagent run claude-code                 # 在 ~/workspace 中启动 Agent
 wslagent run claude-code -- --version    # -- 之后的参数原样传给 Agent
+wslagent update                          # 把环境里的 Agent 都更新到最新版本（也可以指定，如 update codex）
 wslagent env shell                       # 打开 Linux 终端
 ```
 
@@ -128,13 +131,18 @@ wslagent env remove assistant                                  # 删除整个环
 
 安装前会列出全部步骤和命令等你确认；`--dry-run` 只看步骤不执行。安装中断后重新运行同一条命令，已完成的部分会自动跳过。
 
+需要 Node.js 的 Agent（例如用 npm 安装的 Gemini CLI），WSLAgent 会先从 nodejs.org 下载官方 Node.js LTS 装进环境并校验 SHA-256，不需要你手动配置。
+
 ### 代理
 
 如果 Windows 上需要代理才能访问外网，用 `--proxy` 让环境里的软件源、Agent 安装脚本和 Agent 本身都走代理。代理设置会记在环境里，之后往同一环境装 Agent 时自动沿用；`--proxy none` 取消：
 
 ```powershell
 wslagent install claude-code codex --proxy http://127.0.0.1:10808
+wslagent env proxy http://127.0.0.1:10808     # 给已有环境设置代理（none 取消，不带参数查看当前设置）
 ```
+
+不确定要不要代理、端口是多少？运行 `wslagent doctor --network`：它会在每个环境里实际访问一遍各 Agent 的下载地址，并查找本机常见的代理端口（Clash 7890、v2rayN 10808 等），访问失败时直接给出可以复制运行的命令。
 
 WSL 使用镜像网络模式（`.wslconfig` 中 `networkingMode=mirrored`）时，环境里的 `127.0.0.1` 就是 Windows 本机，可以直接填 Windows 上代理软件的本地端口。
 
@@ -182,7 +190,7 @@ WSL 使用镜像网络模式（`.wslconfig` 中 `networkingMode=mirrored`）时�
 <details>
 <summary><b>Windows 能上网，环境里装依赖却一直超时？</b></summary>
 
-常见原因是 Windows 上的代理软件开了 TUN（虚拟网卡）模式，而 WSL 的镜像网络把这块虚拟网卡也当成了默认路由，导致环境里的连接能建立却收不到数据。最简单的解决办法是让环境直接走代理软件的本地端口：`wslagent install <agent> --proxy http://127.0.0.1:<端口>`。端口可以在代理软件的设置里找到（例如 v2rayN 默认是 10808）。
+常见原因是 Windows 上的代理软件开了 TUN（虚拟网卡）模式，而 WSL 的镜像网络把这块虚拟网卡也当成了默认路由，导致环境里的连接能建立却收不到数据。最简单的解决办法是让环境直接走代理软件的本地端口：`wslagent env proxy http://127.0.0.1:<端口>`（新建环境时也可以用 `install --proxy`）。`wslagent doctor --network` 会自动查找本机的代理端口并给出建议命令。
 </details>
 
 <details>
@@ -196,7 +204,7 @@ WSL 使用镜像网络模式（`.wslconfig` 中 `networkingMode=mirrored`）时�
 - [ ] **v0.1** 命令行版本：环境体检、自动安装 WSL、Ubuntu、首批 Agent 配方
 - [ ] **v0.2** 图形向导、镜像与代理、Windows Terminal 集成、凭据管理
 - [ ] **v0.3** 多发行版、三档隔离、快照与回滚
-- [ ] **v0.4** 在线配方仓库与社区贡献流程、统一更新与卸载
+- [ ] **v0.4** 在线配方仓库与社区贡献流程、完善卸载
 - [ ] **v1.0** 代码签名、winget / Scoop 上架、多语言界面
 
 详细设计见 [docs/design.md](docs/design.md)，Agent 安装方式调研见 [docs/agents-research.md](docs/agents-research.md)。

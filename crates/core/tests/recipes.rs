@@ -34,3 +34,16 @@ fn shipped_recipes_load() {
     let openclaw = recipes.iter().find(|r| r.id == "openclaw").unwrap();
     assert!(openclaw.requires.systemd);
 }
+
+#[test]
+fn builtin_recipes_match_the_repository() {
+    let builtin = recipe::load(&recipe::Source::Builtin).unwrap();
+    let on_disk = recipe::load_dir(&recipes_dir()).unwrap();
+    let ids = |rs: &[recipe::Recipe]| rs.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&builtin), ids(&on_disk));
+    assert!(
+        recipe::validate(&recipe::Source::Builtin)
+            .unwrap()
+            .is_empty()
+    );
+}
