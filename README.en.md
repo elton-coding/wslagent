@@ -93,7 +93,7 @@ wslagent env list                        # environments and their agents
 wslagent uninstall codex                 # remove an agent (--purge also removes its config)
 wslagent env remove assistant            # delete a whole environment
 wslagent env share D:\code\my-app        # mount one Windows folder at ~/workspace/my-app (env unshare to undo)
-wslagent env snapshot --name before-refactor   # snapshot; env snapshots lists, env restore rolls back
+wslagent env snapshot --name before-refactor   # snapshot (stops the environment first); env snapshots lists, env restore rolls back
 wslagent key set ANTHROPIC_API_KEY       # store an API key in Credential Manager (key list / key rm)
 ```
 

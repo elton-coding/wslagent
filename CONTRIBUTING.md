@@ -47,8 +47,8 @@ cargo test
 
 ## 发布
 
-1. 修改根目录 `Cargo.toml` 里的 `version`，提交。
-2. 打标签并推送：`git tag v0.1.0`、`git push origin v0.1.0`。
+1. 修改根目录 `Cargo.toml` 里的 `version`，在 `CHANGELOG.md` 写好 `## v<版本号>` 一节（发布说明取自这里），提交。
+2. 打标签并推送：`git tag v0.2.0`、`git push origin v0.2.0`。
 3. [release.yml](.github/workflows/release.yml) 会构建 `wslagent.exe`，连同 zip 包和 SHA256SUMS 发布到 GitHub Releases。标签必须与版本号一致。
 
 ## 提交规范

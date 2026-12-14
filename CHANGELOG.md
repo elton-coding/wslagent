@@ -15,7 +15,7 @@
 - **开始菜单和 Windows Terminal**：装好的 Agent 自动出现在开始菜单的 WSLAgent 文件夹和 Windows Terminal 的下拉菜单里。`wslagent shortcuts` 可以手动刷新。
 - **共享文件夹**：`wslagent env share D:\code\my-app` 把一个 Windows 文件夹挂到 `~/workspace/my-app`，标准和严格隔离下也能用。用 `env unshare` 取消。
 - **快照与恢复**：
-  - `env snapshot` 拍快照，`env snapshots` 查看，`env restore` 恢复。
+  - `env snapshot` 拍快照（会先停止环境，正在运行的 Agent 会被关闭），`env snapshots` 查看，`env restore` 恢复。
   - 删除环境后快照仍然保留。
 - **API Key 管理**：`wslagent key set|list|rm` 把 Key 存进 Windows 凭据管理器。启动 Agent 时它们以环境变量传入，不写入 Linux 磁盘。
 - **`wslagent code`**：用 VS Code 打开环境里的 `~/workspace`。

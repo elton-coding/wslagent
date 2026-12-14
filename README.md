@@ -157,7 +157,7 @@ wslagent env unshare my-app              # 取消共享（不会删除 Windows �
 **快照**：让 Agent 做大改动之前先拍个快照，改坏了一条命令恢复。快照在 `env remove` 之后仍然保留：
 
 ```powershell
-wslagent env snapshot --name before-refactor   # 拍快照（不写名字就用当前时间）
+wslagent env snapshot --name before-refactor   # 拍快照（会先停止环境；不写名字就用当前时间）
 wslagent env snapshots                         # 查看快照
 wslagent env restore before-refactor           # 恢复到快照（之后的改动会丢失）
 ```
