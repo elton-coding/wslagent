@@ -284,7 +284,11 @@ pub(crate) fn refresh_launchers(recipes: &[Recipe]) {
             places.push("Windows Terminal 的下拉菜单");
         }
         if !places.is_empty() {
-            println!("已在{}中添加 Agent 的快捷启动项。", places.join("和"));
+            println!(
+                "已更新{}中的 Agent 快捷启动项（共 {} 个）。",
+                places.join("和 "),
+                launchers.len()
+            );
         }
     }
     #[cfg(not(windows))]

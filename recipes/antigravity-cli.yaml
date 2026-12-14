@@ -23,7 +23,14 @@ install:
     - run: curl -fsSL https://antigravity.google/cli/install.sh | bash
 
 bin: agy
-verify: command -v agy        # TODO: 官方文档未给出版本命令，待确认
+verify: agy --version
+update: agy update
+uninstall:
+  - rm -f ~/.local/bin/agy
+  # 安装脚本在 ~/.bashrc 和 ~/.profile 末尾加了两行 PATH 设置，一并删掉
+  - for f in ~/.bashrc ~/.profile; do if [ -f "$f" ]; then sed -i '/^# Added by Antigravity CLI installer$/{N;d}' "$f"; fi; done
+purge:
+  - rm -rf ~/.gemini/antigravity-cli   # 设置、登录凭据；~/.gemini 其余内容属于 Gemini CLI，保留
 
 auth:
   interactive: 运行 agy，用 Google 账号登录；无浏览器环境会打印授权链接

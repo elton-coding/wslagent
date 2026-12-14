@@ -26,7 +26,12 @@ install:
       # npm_config_ignore_scripts=false npm install -g @github/copilot
 
 bin: copilot
-verify: command -v copilot    # TODO: 确认官方版本命令
+verify: copilot --version
+update: copilot update
+uninstall:
+  - rm -f ~/.local/bin/copilot   # 安装脚本只放了这一个文件
+purge:
+  - rm -rf ~/.copilot            # 配置、日志和会话记录
 
 auth:
   interactive: 首次启动后输入 /login，使用 GitHub 或 Microsoft Entra 账号登录

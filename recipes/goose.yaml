@@ -24,6 +24,9 @@ install:
   method: script
   steps:
     - run: curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash
+  env:
+    # 安装脚本默认装完就运行 goose configure；改为安装后由用户自己配置
+    CONFIGURE: "false"
 
 bin: goose
 verify: command -v goose      # TODO: 确认官方版本命令
