@@ -26,7 +26,8 @@ install:
       run: npm install -g @qwen-code/qwen-code@latest
 
 bin: qwen
-verify: command -v qwen       # TODO: 确认官方版本命令；会话内可用 /doctor
+verify: qwen --version
+update: qwen update
 uninstall:
   - curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/uninstall-qwen-standalone.sh | bash
 purge:

@@ -26,12 +26,16 @@ install:
       run: npm install -g @moonshot-ai/kimi-code
 
 bin: kimi
+# 安装脚本放在 ~/.kimi-code/bin，只在 ~/.bashrc 里加 PATH（非交互 shell 读不到）
+path: ~/.kimi-code/bin
 verify: kimi --version
 update: kimi upgrade
 uninstall:
-  - rm -f "$(command -v kimi)"
+  - rm -rf ~/.kimi-code/bin
+  # 删除安装脚本加的两行："# kimi-code" 和下一行的 export PATH
+  - for f in ~/.bashrc ~/.profile ~/.zshrc; do if [ -f "$f" ]; then sed -i '/^# kimi-code$/{N;/\.kimi-code\/bin/d}' "$f"; fi; done
 purge:
-  - rm -rf ~/.kimi-code         # 可用 KIMI_CODE_HOME 改变数据目录
+  - rm -rf ~/.kimi-code         # 配置和登录信息；可用 KIMI_CODE_HOME 改变数据目录
 
 auth:
   interactive: 启动 kimi 后输入 /login，选择 Kimi Code（OAuth 设备码登录）或 Kimi 开放平台 API Key
