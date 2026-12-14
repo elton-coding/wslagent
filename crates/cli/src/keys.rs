@@ -47,6 +47,7 @@ fn set(recipes: &[Recipe], name: &str) -> Result<ExitCode> {
     print!("粘贴 {name} 的值后按回车（输入内容不会显示）：");
     std::io::Write::flush(&mut std::io::stdout())?;
     let value = wslagent_core::sys::read_secret_line()?;
+    println!(); // the Enter key isn't echoed either
     if value.is_empty() {
         println!("没有输入内容，已取消。");
         return Ok(ExitCode::SUCCESS);
