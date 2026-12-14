@@ -38,8 +38,9 @@ doctor: openclaw doctor
 health: openclaw gateway status
 update: openclaw update
 uninstall:
-  # 官方的 openclaw uninstall 只管后台服务和数据，程序本身要用 npm 删除
-  - openclaw uninstall --service --yes --non-interactive
+  # 官方的 openclaw uninstall 只管后台服务和数据，程序本身要用 npm 删除。
+  # 没有 systemd 用户服务时（未启用 systemd、从未装过后台服务）它会报错退出，跳过即可
+  - "if systemctl --user show-environment >/dev/null 2>&1; then openclaw uninstall --service --yes --non-interactive; fi"
   - npm rm -g openclaw
 purge:
   - rm -rf ~/.openclaw          # 配置、状态和 OpenClaw 自己的工作区；~/workspace 不动
