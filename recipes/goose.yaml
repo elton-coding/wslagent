@@ -14,7 +14,7 @@ summary:
 
 requires:
   packages:
-    # TODO: 待验证——安装脚本解压 .tar.bz2 需要 bzip2
+    # 安装脚本下载的是 .tar.bz2，解压需要 bzip2
     apt: [bzip2]
     dnf: [bzip2]
     pacman: [bzip2]
@@ -40,4 +40,4 @@ auth:
   interactive: 运行 goose configure 选择模型提供商并填写 API Key
 
 launch: goose
-verified_at: 2026-12-02
+verified_at: 2026-12-14

@@ -17,7 +17,7 @@ notes:
   - Gemini Code Assist Standard / Enterprise 用户及付费 API Key 仍可使用。
 
 requires:
-  runtime: { node: ">=20" }   # TODO: 按官方文档核对 Node 版本要求
+  runtime: { node: ">=20" }   # 与 npm 包 engines 字段一致（0.73.0）
 
 install:
   method: npm

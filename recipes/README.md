@@ -42,7 +42,7 @@ WSLAgent 的安装引擎只读取这些配方，不在代码里写死任何 Agen
 | `install.steps` | 是 | 按顺序执行的命令，以普通用户身份运行 |
 | `install.post_install` | 否 | 安装后步骤，`interactive: true` 表示需要在终端里与用户交互 |
 | `install.alternatives` | 否 | 备用安装方式（npm、uv 等），主方式失败时可供用户选择 |
-| `bin` / `path` | 是 / 否 | 可执行文件名，以及需要加入 PATH 的目录 |
+| `bin` / `path` | 是 / 否 | 可执行文件名，以及需要加入 PATH 的目录。`~/.local/bin` 始终在 PATH 中；其他目录由 WSLAgent 写进 `~/.profile`（带 `# wslagent:<id>` 标记），卸载时删除 |
 | `verify` | 是 | 安装是否成功的检查命令（退出码为 0 即成功） |
 | `doctor` / `health` | 否 | 自带的诊断、健康检查命令 |
 | `update` / `uninstall` / `purge` | 否 | 更新、卸载、彻底清除（含配置）命令。没有 `update` 时，`wslagent update` 会重新运行安装步骤 |
@@ -57,5 +57,5 @@ WSLAgent 的安装引擎只读取这些配方，不在代码里写死任何 Agen
 
 1. 复制一个现有配方，改成新的 `id.yaml`。
 2. **安装命令必须来自官方文档或官方仓库**，在 PR 描述中附上链接。
-3. 在全新的 WSL 发行版（推荐 Ubuntu 24.04）中跑一遍 `install` 和 `verify`。
+3. 在全新的 WSL 发行版（推荐 Ubuntu 24.04）中跑一遍 `install` 和 `verify`，再跑一遍 `uninstall --purge`，确认安装脚本放下的文件、写进 `~/.bashrc` / `~/.profile` 的 PATH 设置都被清理干净。安装脚本如果会提问（读 `/dev/tty`），在 `install.env` 里用它提供的环境变量关掉。
 4. 不确定的字段写上 `# TODO:` 注释，不要猜。

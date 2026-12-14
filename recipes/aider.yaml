@@ -41,4 +41,4 @@ auth:
   interactive: 通过 --api-key <provider>=<key> 参数或对应厂商的环境变量提供 API Key
 
 launch: aider
-verified_at: 2026-12-02
+verified_at: 2026-12-14

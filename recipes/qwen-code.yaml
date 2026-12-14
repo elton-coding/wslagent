@@ -37,4 +37,4 @@ auth:
   interactive: 首次运行 qwen 选择提供商（Qwen 账号、阿里云百炼、第三方 API Key 等），会话内可用 /auth 切换
 
 launch: qwen
-verified_at: 2026-12-02
+verified_at: 2026-12-14

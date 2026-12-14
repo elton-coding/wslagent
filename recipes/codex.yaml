@@ -44,4 +44,4 @@ auth:
   interactive: 运行 codex，选择 "Sign in with ChatGPT"（Plus / Pro / Business / Edu / Enterprise），也支持 API Key 登录
 
 launch: codex
-verified_at: 2026-12-02
+verified_at: 2026-12-14

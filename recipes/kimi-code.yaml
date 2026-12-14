@@ -41,4 +41,4 @@ auth:
   interactive: 启动 kimi 后输入 /login，选择 Kimi Code（OAuth 设备码登录）或 Kimi 开放平台 API Key
 
 launch: kimi
-verified_at: 2026-12-02
+verified_at: 2026-12-14

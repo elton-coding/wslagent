@@ -38,4 +38,4 @@ auth:
   interactive: 启动 opencode 后在界面中输入 /connect 连接模型提供商
 
 launch: opencode
-verified_at: 2026-12-02
+verified_at: 2026-12-14

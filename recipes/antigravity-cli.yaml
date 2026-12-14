@@ -37,4 +37,4 @@ auth:
   interactive: 运行 agy，用 Google 账号登录；无浏览器环境会打印授权链接
 
 launch: agy
-verified_at: 2026-12-02
+verified_at: 2026-12-14

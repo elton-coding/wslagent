@@ -12,7 +12,9 @@ summary:
   en: Open-source personal AI assistant that runs as a background Gateway; managed by systemd inside WSL2.
 
 requires:
-  # 安装脚本会在缺少时自动安装 Node 24 LTS（NodeSource）和 Git
+  # 安装脚本在缺少 Node.js 时会用 sudo 从 NodeSource 安装，那一步不走环境的代理和镜像，
+  # 国内网络下容易失败；声明运行环境后由 WSLAgent 先装好官方 Node.js，安装脚本直接用 npm 安装。
+  runtime: { node: ">=24.16.0" }
   packages: {}
   # 后台常驻依赖 systemd 用户服务：引擎需确保 /etc/wsl.conf 中 [boot] systemd=true
   systemd: true
@@ -35,9 +37,15 @@ verify: openclaw --version
 doctor: openclaw doctor
 health: openclaw gateway status
 update: openclaw update
+uninstall:
+  # 官方的 openclaw uninstall 只管后台服务和数据，程序本身要用 npm 删除
+  - openclaw uninstall --service --yes --non-interactive
+  - npm rm -g openclaw
+purge:
+  - rm -rf ~/.openclaw          # 配置、状态和 OpenClaw 自己的工作区；~/workspace 不动
 
 auth:
   interactive: 在 openclaw onboard 向导中配置模型提供商和接入渠道
 
 launch: openclaw
-verified_at: 2026-12-02
+verified_at: 2026-12-14
