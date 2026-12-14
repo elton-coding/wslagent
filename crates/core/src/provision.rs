@@ -558,14 +558,17 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
             mirror_script(None),
         ),
     });
-    steps.push(root_step(
+    let mut packages = root_step(
         "安装基础依赖",
         format!(
             "{}（按发行版的包管理器安装）",
             package_list(recipes, "apt").join(" ")
         ),
         packages_script(recipes),
-    ));
+    );
+    // Skip the package index refresh entirely when everything is there.
+    packages.check = Some(packages_installed_check(recipes));
+    steps.push(packages);
     steps.push(root_step(
         &format!("创建用户 {}", opts.user),
         format!("useradd -m {}，加入 sudo 组并免密码 sudo", opts.user),
@@ -573,11 +576,11 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
     ));
     steps.push(root_step(
         "写入 /etc/wsl.conf",
-        format!("隔离等级：{}；启用 systemd", opts.isolation.label()),
         format!(
-            "set -e\ncat > /etc/wsl.conf <<'WSLAGENT_EOF'\n{}WSLAGENT_EOF\n",
-            wsl_conf(opts.isolation, &opts.user)
+            "隔离等级：{}；启用 systemd（内容不变时不改动）",
+            opts.isolation.label()
         ),
+        wsl_conf_script(&wsl_conf(opts.isolation, &opts.user)),
     ));
     steps.push(setup_wsl_step(
         "设置默认用户".to_owned(),
@@ -588,10 +591,15 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
             opts.user.clone(),
         ],
     ));
-    steps.push(setup_wsl_step(
+    let mut restart = setup_wsl_step(
         "重启实例，使配置生效".to_owned(),
         vec!["--terminate".to_owned(), instance.clone()],
-    ));
+    );
+    // Only when /etc/wsl.conf changed since the instance booted, so adding an
+    // agent to an environment does not kill the agents running in it.
+    restart.display = format!("{}（仅在 /etc/wsl.conf 有变化时）", restart.display);
+    restart.check = Some(format!("! test -e {RESTART_MARKER}"));
+    steps.push(restart);
     if opts.isolation != Isolation::Permissive {
         // The first boot (before /etc/wsl.conf existed) mounted the Windows
         // drives, leaving empty /mnt/c etc. behind once automount is off.
@@ -810,6 +818,31 @@ fn setup_wsl_step(title: String, args: Vec<String>) -> Step {
     }
 }
 
+/// Left by [`wsl_conf_script`] when /etc/wsl.conf changed. /run is a tmpfs,
+/// so the marker disappears once the instance restarts.
+const RESTART_MARKER: &str = "/run/wslagent-restart-needed";
+
+/// Root script that writes `/etc/wsl.conf` only if its content differs, and
+/// then leaves [`RESTART_MARKER`].
+fn wsl_conf_script(conf: &str) -> String {
+    format!(
+        r#"set -e
+new=$(mktemp)
+cat > "$new" <<'WSLAGENT_EOF'
+{conf}WSLAGENT_EOF
+if cmp -s "$new" /etc/wsl.conf; then
+  rm -f "$new"
+  echo "/etc/wsl.conf 没有变化"
+else
+  chmod 644 "$new"
+  mv "$new" /etc/wsl.conf
+  touch {RESTART_MARKER}
+  echo "/etc/wsl.conf 已更新，需要重启实例"
+fi
+"#
+    )
+}
+
 fn root_step(title: &str, display: String, script: String) -> Step {
     Step {
         phase: Phase::Setup,
@@ -889,6 +922,33 @@ elif command -v apk >/dev/null 2>&1; then
 else
   echo "无法识别该发行版的包管理器" >&2
   exit 1
+fi
+"#,
+        apt = p("apt"),
+        dnf = p("dnf"),
+        zypper = p("zypper"),
+        pacman = p("pacman"),
+        apk = p("apk"),
+    )
+}
+
+/// Succeeds when every package [`packages_script`] would install is
+/// already installed (same package manager order).
+fn packages_installed_check(recipes: &[&Recipe]) -> String {
+    let p = |m| package_list(recipes, m).join(" ");
+    format!(
+        r#"if command -v apt-get >/dev/null 2>&1; then
+  dpkg -s {apt} >/dev/null 2>&1
+elif command -v dnf >/dev/null 2>&1; then
+  rpm -q {dnf} >/dev/null 2>&1
+elif command -v zypper >/dev/null 2>&1; then
+  rpm -q {zypper} >/dev/null 2>&1
+elif command -v pacman >/dev/null 2>&1; then
+  pacman -Q {pacman} >/dev/null 2>&1
+elif command -v apk >/dev/null 2>&1; then
+  apk info -e {apk} >/dev/null 2>&1
+else
+  false
 fi
 "#,
         apt = p("apt"),
@@ -1531,6 +1591,35 @@ verified_at: 2026-12-02
         assert!(p.steps[0].display.contains("清华大学 TUNA 镜像"));
         let p = plan(&[&a], &opts(), false).unwrap();
         assert!(matches!(p.steps[0].action, Action::Wsl(_)));
+    }
+
+    #[test]
+    fn restart_only_when_wsl_conf_changed() {
+        let a = recipe("alpha", "bzip2");
+        let p = plan(&[&a], &opts(), true).unwrap();
+        let conf = p
+            .steps
+            .iter()
+            .find(|s| s.title == "写入 /etc/wsl.conf")
+            .unwrap();
+        let Action::Shell { script, .. } = &conf.action else {
+            panic!();
+        };
+        assert!(script.contains("cmp -s \"$new\" /etc/wsl.conf"));
+        assert!(script.contains("touch /run/wslagent-restart-needed"));
+        let restart = p
+            .steps
+            .iter()
+            .find(|s| s.title.starts_with("重启实例"))
+            .unwrap();
+        assert!(matches!(&restart.action, Action::Wsl(args) if args[0] == "--terminate"));
+        assert_eq!(
+            restart.check.as_deref(),
+            Some("! test -e /run/wslagent-restart-needed")
+        );
+        let packages = p.steps.iter().find(|s| s.title == "安装基础依赖").unwrap();
+        let check = packages.check.as_deref().unwrap();
+        assert!(check.contains("dpkg -s curl ca-certificates git bash sudo bzip2 "));
     }
 
     #[test]
