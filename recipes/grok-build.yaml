@@ -25,7 +25,15 @@ install:
 
 bin: grok
 path: ~/.local/bin
-verify: command -v grok
+verify: grok --version
+update: grok update
+uninstall:
+  # 安装脚本把 ~/.grok 里的程序链接到 ~/.local/bin；只删指向 ~/.grok 的链接，Cursor CLI 的同名命令不动。
+  # cursor-agent 是指向 agent-host 的相对链接，要在 agent-host 之前判断
+  - for n in cursor-agent grok agent gork agent-host; do l=~/.local/bin/$n; if [ -L "$l" ] && readlink -f "$l" | grep -q "^$HOME/.grok/"; then rm -f "$l"; fi; done
+  - rm -rf ~/.grok/bin ~/.grok/downloads ~/.grok/runtime ~/.grok/docs ~/.grok/logs
+purge:
+  - rm -rf ~/.grok              # 配置和登录信息
 
 auth:
   interactive: 运行 grok 后按提示登录 xAI / Cursor 账号
