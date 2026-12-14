@@ -326,6 +326,8 @@ fn share_marker(name: &str) -> String {
 }
 
 /// [`share_marker`] as a sed regex (dots in names matched literally).
+/// sed address for the marker line. Used as `\|...|`: the marker contains
+/// `#`, and share names cannot contain `|`.
 fn share_marker_regex(name: &str) -> String {
     share_marker(name).replace('.', "\\.")
 }
@@ -342,10 +344,10 @@ U={user}
 H=$(getent passwd "$U" | cut -d: -f6)
 T="$H/workspace/{name}"
 if mountpoint -q "$T"; then umount "$T"; fi
-sed -i '\#^{pattern}$#,+1d' /etc/fstab
+sed -i '\|^{pattern}$|,+1d' /etc/fstab
 mkdir -p "$T"
 chown "$U": "$T"
-printf '%s\n%s\n' '{marker}' "{source} $T drvfs metadata,uid=$(id -u "$U"),gid=$(id -g "$U"),noatime 0 0" >> /etc/fstab
+printf '%s\n%s\n' '{marker}' "{source} $T drvfs metadata,uid=$(id -u "$U"),gid=$(id -g "$U"),noatime,x-mount.mkdir 0 0" >> /etc/fstab
 mount "$T"
 echo "已挂载到 $T"
 "#
@@ -360,7 +362,7 @@ pub fn unshare_script(user: &str, name: &str) -> String {
 H=$(getent passwd {user} | cut -d: -f6)
 T="$H/workspace/{name}"
 if mountpoint -q "$T"; then umount "$T"; fi
-sed -i '\#^{pattern}$#,+1d' /etc/fstab
+sed -i '\|^{pattern}$|,+1d' /etc/fstab
 rmdir "$T" 2>/dev/null || true
 "#
     )
@@ -1718,6 +1720,19 @@ verified_at: 2026-12-02
     }
 
     #[test]
+    fn share_sed_address_is_not_cut_short_by_the_marker() {
+        for script in [
+            share_script("u", "D:/x", "my.proj"),
+            unshare_script("u", "my.proj"),
+        ] {
+            assert!(
+                script.contains("sed -i '\\|^# wslagent-share:my\\.proj$|,+1d' /etc/fstab"),
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
     fn share_paths_and_names() {
         assert_eq!(
             fstab_source(Path::new(r"C:\Users\me\My Code\")).as_deref(),
@@ -1728,7 +1743,7 @@ verified_at: 2026-12-02
         assert_eq!(fstab_source(Path::new(r"\\server\share")), None);
         assert_eq!(fstab_source(Path::new(r"C:\a#b")), None);
         assert_eq!(fstab_source(Path::new(r"C:\a$b")), None);
-        assert!(unshare_script("alice", "a.b").contains(r"\#^# wslagent-share:a\.b$#"));
+        assert!(unshare_script("alice", "a.b").contains(r"\|^# wslagent-share:a\.b$|"));
         assert_eq!(
             default_share_name(Path::new(r"C:\Users\me\My Code")),
             "My-Code"
@@ -1738,8 +1753,10 @@ verified_at: 2026-12-02
         assert!(!is_valid_share_name("../x") && !is_valid_share_name(".git"));
 
         let s = share_script("alice", "C:/code", "code");
-        assert!(s.contains(r"sed -i '\#^# wslagent-share:code$#,+1d' /etc/fstab"));
+        assert!(s.contains(r"sed -i '\|^# wslagent-share:code$|,+1d' /etc/fstab"));
         assert!(s.contains("\"C:/code $T drvfs metadata,uid=$(id -u \"$U\")"));
+        // Recreate a deleted mount point at boot instead of failing `mount -a`.
+        assert!(s.contains(",noatime,x-mount.mkdir 0 0\""));
         assert!(unshare_script("alice", "code").contains("umount \"$T\""));
     }
 
