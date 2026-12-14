@@ -610,11 +610,11 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         ));
     }
 
-    if let Some(major) = node_major {
+    if let Some(min) = node_major {
         steps.push(Step {
             phase: Phase::Runtime,
             agent: None,
-            title: format!("安装 Node.js（≥ {major}）"),
+            title: format!("安装 Node.js（≥ {}）", version_label(min)),
             display: format!(
                 "从 {} 下载 Node.js LTS 到 {NODE_HOME}，校验 SHA-256；已有合适版本时跳过",
                 opts.mirror.map_or("nodejs.org", Mirror::node_dist)
@@ -624,7 +624,7 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
                 script: as_user(
                     None,
                     &BTreeMap::new(),
-                    &node_install_script(major, opts.mirror),
+                    &node_install_script(min, opts.mirror),
                 ),
                 interactive: false,
             },
@@ -755,11 +755,13 @@ pub const NODE_HOME: &str = "~/.local/share/wslagent/node";
 
 /// The highest Node.js major version any selected recipe asks for, or an
 /// error for runtimes WSLAgent cannot install.
-fn node_requirement(recipes: &[&Recipe]) -> Result<Option<u32>, PlanError> {
+fn node_requirement(recipes: &[&Recipe]) -> Result<Option<[u32; 3]>, PlanError> {
     let mut major = None;
     for recipe in recipes {
         for (name, version) in &recipe.requires.runtime {
-            let parsed = (name == "node").then(|| parse_min_major(version)).flatten();
+            let parsed = (name == "node")
+                .then(|| parse_min_version(version))
+                .flatten();
             let Some(m) = parsed else {
                 return Err(PlanError::UnsupportedRuntime {
                     agent: recipe.name.clone(),
@@ -772,12 +774,26 @@ fn node_requirement(recipes: &[&Recipe]) -> Result<Option<u32>, PlanError> {
     Ok(major)
 }
 
-/// `">=20"`, `">= 20.3"` or `"20"` → 20.
-fn parse_min_major(spec: &str) -> Option<u32> {
+/// `">=20"` → `[20, 0, 0]`, `">= 24.16.0"` → `[24, 16, 0]`, `"v20.3"` → `[20, 3, 0]`.
+fn parse_min_version(spec: &str) -> Option<[u32; 3]> {
     let spec = spec.trim();
     let spec = spec.strip_prefix(">=").unwrap_or(spec).trim();
     let spec = spec.strip_prefix('v').unwrap_or(spec);
-    spec.split('.').next()?.parse().ok()
+    let mut version = [0; 3];
+    let mut parts = spec.split('.');
+    for (i, part) in parts.by_ref().take(3).enumerate() {
+        version[i] = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(version)
+}
+
+/// `[24, 0, 0]` → `24`, `[24, 16, 0]` → `24.16.0`.
+fn version_label([major, minor, patch]: [u32; 3]) -> String {
+    if minor == 0 && patch == 0 {
+        major.to_string()
+    } else {
+        format!("{major}.{minor}.{patch}")
+    }
 }
 
 /// Unless `node` (at least version `major`) is already on PATH, download the
@@ -785,7 +801,9 @@ fn parse_min_major(spec: &str) -> Option<u32> {
 /// against SHASUMS256.txt and unpack it into [`NODE_HOME`]. Then, always,
 /// point global npm packages at `~/.local` (they survive Node upgrades and
 /// land on PATH via `~/.local/bin`) and put Node on PATH in `~/.profile`.
-fn node_install_script(major: u32, mirror: Option<Mirror>) -> String {
+fn node_install_script(min: [u32; 3], mirror: Option<Mirror>) -> String {
+    let [major, minor, patch] = min;
+    let min_label = version_label(min);
     let base = mirror.map_or("https://nodejs.org/dist", Mirror::node_dist);
     let registry = match mirror {
         Some(_) => format!("npm config set registry {NPM_MIRROR}"),
@@ -801,7 +819,8 @@ esac
 dest="$HOME/.local/share/wslagent/node"
 have=$(node -v 2>/dev/null || true)
 have=${{have#v}}
-if [ -n "$have" ] && [ "${{have%%.*}}" -ge {major} ]; then
+min={major}.{minor}.{patch}
+if [ -n "$have" ] && [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -n1)" = "$min" ]; then
   echo "已有 Node.js v$have，跳过下载"
 else
 base={base}
@@ -810,13 +829,14 @@ trap 'rm -rf "$tmp"' EXIT
 # index.tab 按版本从新到旧排列；第 10 列是 LTS 代号，非 LTS 为 "-"。
 # 先存成文件再查找：awk 找到后提前退出，直接接管道会让 curl 写入失败。
 curl -fsSL -o "$tmp/index.tab" "$base/index.tab"
-ver=$(awk -F'\t' -v min={major} '
+ver=$(awk -F'\t' -v M={major} -v m={minor} -v P={patch} '
   NR > 1 {{ if ($1 ~ /-/) next   # 跳过 alpha / rc 等预发布版本
-           split(substr($1, 2), p, "."); if (p[1] + 0 < min) next
+           split(substr($1, 2), p, ".")
+           if (p[1] + 0 < M || (p[1] + 0 == M && (p[2] + 0 < m || (p[2] + 0 == m && p[3] + 0 < P)))) next
            if ($10 != "-") {{ print $1; found = 1; exit }}
            if (any == "") any = $1 }}
   END {{ if (!found && any != "") print any }}' "$tmp/index.tab")
-if [ -z "$ver" ]; then echo "$base 上没有找到 ≥ {major} 的 Node.js 版本" >&2; exit 1; fi
+if [ -z "$ver" ]; then echo "$base 上没有找到 ≥ {min_label} 的 Node.js 版本" >&2; exit 1; fi
 file="node-$ver-linux-$arch.tar.gz"
 echo "下载 Node.js $ver ($file)"
 curl -fsSL -o "$tmp/$file" "$base/$ver/$file"
@@ -1831,7 +1851,7 @@ verified_at: 2026-12-02
             .filter(|s| s.phase == Phase::Runtime)
             .collect();
         assert_eq!(runtime.len(), 1);
-        assert_eq!(runtime[0].title, "安装 Node.js（≥ 22）");
+        assert_eq!(runtime[0].title, "安装 Node.js（≥ 22.3.0）");
         let first_install = p
             .steps
             .iter()
@@ -1851,8 +1871,9 @@ verified_at: 2026-12-02
             panic!("runtime step should be a shell step");
         };
         assert!(!as_root);
-        assert!(script.contains("-v min=22") && script.contains("sha256sum -c"));
-        assert!(script.contains("-ge 22 ]; then"));
+        assert!(script.contains("-v M=22 -v m=3 -v P=0") && script.contains("sha256sum -c"));
+        assert!(script.contains("min=22.3.0\n"));
+        assert!(script.contains("sort -V | head -n1)\" = \"$min\" ]; then"));
         // Configuration runs even when the download is skipped.
         let after_download = &script[script.find("\nfi\n").unwrap()..];
         assert!(after_download.contains("npm config set prefix"));
@@ -1872,11 +1893,14 @@ verified_at: 2026-12-02
 
     #[test]
     fn min_major_parsing() {
-        assert_eq!(parse_min_major(">=20"), Some(20));
-        assert_eq!(parse_min_major(">= 22.3.1"), Some(22));
-        assert_eq!(parse_min_major("v18"), Some(18));
-        assert_eq!(parse_min_major("^20"), None);
-        assert_eq!(parse_min_major("lts"), None);
+        assert_eq!(parse_min_version(">=20"), Some([20, 0, 0]));
+        assert_eq!(parse_min_version(">= 22.3.1"), Some([22, 3, 1]));
+        assert_eq!(parse_min_version("v18.4"), Some([18, 4, 0]));
+        assert_eq!(parse_min_version("^20"), None);
+        assert_eq!(parse_min_version("lts"), None);
+        assert_eq!(parse_min_version("1.2.3.4"), None);
+        assert_eq!(version_label([24, 0, 0]), "24");
+        assert_eq!(version_label([24, 16, 0]), "24.16.0");
     }
 
     #[test]
