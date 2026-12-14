@@ -10,6 +10,7 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 ![backend](https://img.shields.io/badge/backend-WSL2-E95420)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![release](https://img.shields.io/github/v/release/elton-coding/wslagent)
+![recipes](https://github.com/elton-coding/wslagent/actions/workflows/recipes.yml/badge.svg)
 ![status](https://img.shields.io/badge/status-in%20development-orange)
 
 [简体中文](README.md) | English
@@ -42,12 +43,14 @@ WSLAgent sets up a WSL2 Linux environment for you, then installs and configures 
 - 📂 **Share only the folders you choose** into `~/workspace`, even under isolation
 - 📸 **Snapshots and restore** before risky tasks; snapshots survive removing the environment
 - 🔑 **API keys in Windows Credential Manager**, passed in at launch, never written to the Linux disk
-- 🌏 **Mirrors and proxy support** for networks in mainland China: the Ubuntu image, apt, Node.js and npm via TUNA / USTC / Aliyun, plus connectivity diagnostics that print the fix
+- 🌏 **Mirrors and proxy support** for networks in mainland China: the Ubuntu image, apt, Node.js, npm and PyPI via TUNA / USTC / Aliyun, plus connectivity diagnostics that print the fix
 - 🚀 **Start menu shortcuts, Windows Terminal profiles** and `wslagent code` for VS Code
 
 ## Supported agents
 
 Claude Code (Anthropic), Codex CLI (OpenAI), Antigravity CLI (Google), GitHub Copilot CLI, OpenCode, Qwen Code (Alibaba), Kimi Code (Moonshot AI), OpenClaw, Aider, goose (Linux Foundation AAIF), Grok Build CLI (xAI, formerly Cursor CLI, beta).
+
+Every recipe is installed, verified and uninstalled daily by GitHub Actions in fresh Ubuntu, Debian, Fedora and Arch containers (the recipes badge above), so installer changes are caught early.
 
 Each agent is just a YAML file in [`recipes/`](recipes/). Missing one? [Send a recipe](CONTRIBUTING.md).
 
@@ -97,7 +100,7 @@ wslagent env snapshot --name before-refactor   # snapshot (stops the environment
 wslagent key set ANTHROPIC_API_KEY       # store an API key in Credential Manager (key list / key rm)
 ```
 
-`--mirror tuna` (or `ustc`, `aliyun`) downloads the Ubuntu image (verified against Microsoft's distribution list), apt packages, Node.js and npm packages from a mirror in mainland China. Agent installers still come from their official sites. The setting is remembered per environment; `--mirror none` goes back to the official sources.
+`--mirror tuna` (or `ustc`, `aliyun`) downloads the Ubuntu image (verified against Microsoft's distribution list), apt packages, Node.js, npm packages and Python packages (pip and uv, used by Aider) from a mirror in mainland China. Agent installers still come from their official sites. The setting is remembered per environment; `--mirror none` goes back to the official sources.
 
 Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). `wslagent env proxy <URL|none>` changes it for an existing environment. With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host. Not sure? `wslagent doctor --network` tests access from inside each environment, looks for common local proxy ports (Clash 7890, v2rayN 10808, …) and prints the command to fix it.
 
@@ -127,8 +130,8 @@ A windowed GUI and `winget install WSLAgent` are planned.
 
 - [x] **v0.1** CLI: preflight, Ubuntu environments, first agent recipes, install / update / uninstall, shared and separate environments, proxy and network diagnostics
 - [x] **v0.2** Double-click guided mode, automatic WSL setup, mirrors, Start menu and Windows Terminal integration, credential storage, shared folders, snapshots and restore, VS Code
-- [ ] **v0.3** Windowed GUI (Tauri), tested Debian / Fedora / Arch environments, pip mirrors
-- [ ] **v0.4** Online recipe registry, community contributions, daily recipe verification
+- [ ] **v0.3** Windowed GUI (Tauri), Debian / Fedora / Arch tested as WSL environments (recipes are already checked daily in containers of these distros), ~~pip mirrors~~ (done)
+- [ ] **v0.4** Online recipe registry, community contributions, ~~daily recipe verification~~ (done)
 - [ ] **v1.0** Code signing, winget / Scoop, localization
 
 See [docs/design.md](docs/design.md) for the design (Chinese).

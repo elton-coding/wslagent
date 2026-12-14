@@ -136,12 +136,12 @@ pub struct Options {
     /// Proxy for everything inside the environment (package managers,
     /// installers and the agents themselves), e.g. `http://127.0.0.1:10808`.
     pub proxy: Option<String>,
-    /// Download mirror for apt, Node.js and npm (for networks in mainland China).
+    /// Download mirror for apt, Node.js, npm and PyPI (for networks in mainland China).
     pub mirror: Option<Mirror>,
 }
 
 /// Download mirrors in mainland China. Used for apt (Ubuntu / Debian),
-/// Node.js downloads and the npm registry; agent installers still download
+/// Node.js downloads, the npm registry and PyPI (pip, uv); agent installers still download
 /// from their official sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -187,6 +187,15 @@ impl Mirror {
             Mirror::Ustc | Mirror::Aliyun => "https://npmmirror.com/mirrors/node",
         }
     }
+
+    /// PyPI simple index, used by pip and uv (Aider's installer).
+    pub fn pypi_index(self) -> &'static str {
+        match self {
+            Mirror::Tuna => "https://pypi.tuna.tsinghua.edu.cn/simple",
+            Mirror::Ustc => "https://mirrors.ustc.edu.cn/pypi/simple",
+            Mirror::Aliyun => "https://mirrors.aliyun.com/pypi/simple",
+        }
+    }
 }
 
 /// npm registry used with any [`Mirror`].
@@ -213,9 +222,12 @@ impl FromStr for Mirror {
 /// apt source files WSLAgent may rewrite (a `.wslagent-orig` backup is kept).
 const APT_SOURCES: &str = "/etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list";
 
-/// Root script that points apt at `mirror`, or with `None` restores the
-/// original sources if WSLAgent changed them. Other package managers are
-/// left alone.
+/// Where the PyPI mirror settings live; sourced by every login shell.
+pub const MIRROR_PROFILE: &str = "/etc/profile.d/wslagent-mirror.sh";
+
+/// Root script that points apt, pip and uv at `mirror`, or with `None`
+/// restores the original apt sources if WSLAgent changed them and drops the
+/// PyPI settings. Other package managers are left alone.
 pub fn mirror_script(mirror: Option<Mirror>) -> String {
     match mirror {
         Some(m) => format!(
@@ -225,14 +237,20 @@ for f in {APT_SOURCES}; do
   [ -f "$f.wslagent-orig" ] || cp "$f" "$f.wslagent-orig"
   sed -E 's#https?://(archive|security|ports)\.ubuntu\.com/ubuntu(-ports)?/?#{base}/ubuntu\2/#g; s#https?://(deb|security)\.debian\.org/debian(-security)?/?#{base}/debian\2/#g' "$f.wslagent-orig" > "$f"
 done
+cat > {MIRROR_PROFILE} <<'WSLAGENT_EOF'
+# 由 WSLAgent 生成：pip 和 uv 使用 {label}
+export PIP_INDEX_URL={pypi} UV_DEFAULT_INDEX={pypi}
+WSLAGENT_EOF
 "#,
-            base = m.apt_base()
+            base = m.apt_base(),
+            label = m.label(),
+            pypi = m.pypi_index(),
         ),
         None => format!(
             r#"for f in {APT_SOURCES}; do
   if [ -f "$f.wslagent-orig" ]; then mv -f "$f.wslagent-orig" "$f"; fi
 done
-true
+rm -f {MIRROR_PROFILE}
 "#
         ),
     }
@@ -551,7 +569,7 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
     steps.push(match opts.mirror {
         Some(m) => root_step(
             "配置软件源镜像",
-            format!("apt 使用{}（{}）", m.label(), m.apt_base()),
+            format!("apt、pip 和 uv 使用{}（{}）", m.label(), m.apt_base()),
             mirror_script(Some(m)),
         ),
         None => root_step(
@@ -1181,7 +1199,7 @@ pub fn without_terminal(mut args: Vec<String>) -> Vec<String> {
     args
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
@@ -1612,6 +1630,7 @@ verified_at: 2026-12-02
             panic!("mirror step should be a shell step");
         };
         assert!(script.contains("mv -f \"$f.wslagent-orig\" \"$f\""));
+        assert!(script.contains(&format!("rm -f {MIRROR_PROFILE}")));
 
         let mut node = recipe("beta", "jq");
         node.requires.runtime.insert("node".into(), ">=20".into());
@@ -1628,6 +1647,8 @@ verified_at: 2026-12-02
             panic!();
         };
         assert!(script.contains("#https://mirrors.tuna.tsinghua.edu.cn/ubuntu\\2/#g"));
+        assert!(script.contains(&format!("cat > {MIRROR_PROFILE}")));
+        assert!(script.contains("UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple"));
         let Action::Shell { script, .. } = &p.steps[at("安装 Node.js（≥ 20）")].action else {
             panic!();
         };

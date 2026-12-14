@@ -154,7 +154,7 @@ fn install(recipes: &[Recipe]) -> Result<ExitCode> {
 }
 
 /// Without a proxy on a Chinese-language Windows, offer the TUNA mirror for
-/// apt, Node.js and npm.
+/// apt, Node.js, npm and PyPI.
 fn suggest_mirror() -> Result<Option<String>> {
     #[cfg(windows)]
     let chinese = wslagent_core::sys::locale_name().is_some_and(|l| l.starts_with("zh"));
@@ -164,7 +164,7 @@ fn suggest_mirror() -> Result<Option<String>> {
         return Ok(None);
     }
     println!(
-        "\n在国内网络下，可以让 Linux 软件源、Node.js 和 npm 使用清华大学镜像加速下载\
+        "\n在国内网络下，可以让 Linux 软件源、Node.js、npm 和 PyPI 使用清华大学镜像加速下载\
          （Agent 本身仍从官网下载）。"
     );
     Ok(confirm("使用国内镜像吗？", true)?.then(|| "tuna".to_owned()))

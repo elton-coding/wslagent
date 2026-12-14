@@ -106,6 +106,7 @@
 - 执行前向用户展示将要运行的全部命令，`curl | bash` 类步骤标注来源域名。
 - `requires.runtime.node: ">=N"` 时，在安装 Agent 前加一步：从 nodejs.org 的 `index.tab` 找到最新的、主版本 ≥ N 的 LTS，下载对应架构的 tar.gz，按 `SHASUMS256.txt` 校验后解压到 `~/.local/share/wslagent/node`；npm 全局目录设为 `~/.local`，升级 Node 不会丢失已装的 Agent。环境里已有满足要求的 `node` 时跳过。其他运行环境暂不支持，会在规划阶段报错。
 - 配方在编译时打包进 `wslagent.exe`（`crates/core/build.rs`），单个 exe 即可使用；程序目录下有 `recipes/` 文件夹或设置了 `WSLAGENT_RECIPES` 时优先使用外部配方，方便调试和自定义。
+- `wslagent test-script <agent>`（`selftest` 模块）把全新默认环境的安装计划转成独立的 bash 脚本：`wsl.exe` 步骤跳过，root 步骤和用户步骤分别以 root 和测试用户（`sudo -H -u`，登录 shell、无终端、stdin 为 /dev/null，与无人值守安装一致）执行，之后 `uninstall --purge`，再检查 `verify` 已失败、`~/.profile` 的 PATH 行已删除。
 - `requires.systemd: true` 时，确保 `/etc/wsl.conf` 中 `[boot] systemd=true` 并重启实例。
 
 ### 隔离等级（写入 `/etc/wsl.conf`）
@@ -126,7 +127,7 @@
 - `wslagent env proxy <URL|none>` 修改已有环境的代理。
 - 已知问题：Windows 代理软件开 TUN 模式时，WSL 镜像网络会把 TUN 网卡当作默认路由，环境内连接能建立但收不到数据。用 `--proxy` 指向代理软件的本地端口即可绕开。
 - `doctor --network` 除了在 Windows 上直连各下载地址，还会在每个环境内用 curl 实际访问（经过环境的代理设置），并扫描 127.0.0.1 上常见的代理端口、读取 `.wslconfig` 的 `networkingMode`，失败时给出具体的修复命令。
-- `--mirror tuna|ustc|aliyun`：发行版镜像文件、apt 软件源、Node.js（`index.tab` 和 `SHASUMS256.txt` 与官方同结构）和 npm registry 走国内镜像；记在环境记录里。dnf / pacman / pip 镜像尚未实现。
+- `--mirror tuna|ustc|aliyun`：发行版镜像文件、apt 软件源、Node.js（`index.tab` 和 `SHASUMS256.txt` 与官方同结构）、npm registry 和 PyPI（写入 `/etc/profile.d/wslagent-mirror.sh` 的 `PIP_INDEX_URL`、`UV_DEFAULT_INDEX`，Aider 的 uv 安装器会用到）走国内镜像；记在环境记录里。dnf / pacman 镜像尚未实现。
 - 引导模式在镜像网络模式下发现本机代理端口时建议使用代理；没有代理且系统语言是中文时建议使用镜像。
 
 ### Launcher
@@ -157,6 +158,7 @@ wslagent env list | shell [NAME] | proxy [URL|none] | share [PATH] [--name N] | 
 wslagent key set NAME | list | rm NAME
 wslagent shortcuts
 wslagent validate
+wslagent test-script <agent> [--mirror M] [-o FILE]
 ```
 
 ## 路线图
@@ -165,12 +167,12 @@ wslagent validate
 |---|---|
 | v0.1 | 命令行；环境检测 + WSL 安装；Ubuntu；首批配方 |
 | v0.2 | 引导模式；自动开启 WSL；国内镜像；开始菜单和 Windows Terminal；凭据管理器；共享文件夹；快照与恢复 |
-| v0.3 | Tauri 图形窗口；其他发行版实测；dnf / pacman / pip 镜像 |
-| v0.4 | 签名的远程配方仓库；社区贡献流程；配方每日自动验证 |
+| v0.3 | Tauri 图形窗口；其他发行版的 WSL 实测；dnf / pacman 镜像（pip 镜像已完成） |
+| v0.4 | 签名的远程配方仓库；社区贡献流程（配方每日自动验证已完成） |
 | v1.0 | 代码签名；winget / Scoop 上架；多语言 |
 
 ## 风险
 
 - 公司电脑禁用 WSL 或虚拟化：检测后明确告知，不绕过。
 - GitHub 托管的 Windows 构建机不支持嵌套虚拟化，跑不了 WSL2：单元测试模拟 `wsl.exe`，端到端测试用自托管机器。
-- Agent 安装方式变化快：CI 每晚在真实环境里跑所有配方的 `install` + `verify`，失败自动开 issue。
+- Agent 安装方式变化快：`.github/workflows/recipes.yml` 每天在 Ubuntu 24.04、Debian 12、Fedora、Arch 容器里用 `test-script` 跑所有配方的安装、验证和卸载，配方改动推到 main 时也会跑；失败时 GitHub 会通知仓库维护者。容器不是 WSL（没有 systemd 等），WSL 专有的部分仍需人工实测。

@@ -1,0 +1,85 @@
+# Daily end-to-end check of every recipe: install it the way WSLAgent would,
+# verify it, uninstall it with --purge and check nothing is left behind, in
+# fresh containers of the distros WSLAgent supports. Agents change their
+# installers often; this catches it before users do.
+name: Recipes
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # daily, 10:17 Beijing time
+  workflow_dispatch:
+    inputs:
+      recipes:
+        description: "Agent ids, space separated (empty: all)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "recipes/**"
+      - "crates/core/src/provision.rs"
+      - "crates/core/src/selftest.rs"
+      - ".github/workflows/recipes.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recipes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Generate test scripts
+    runs-on: windows-latest
+    outputs:
+      ids: ${{ steps.gen.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Generate
+        id: gen
+        shell: pwsh
+        env:
+          SELECTED: ${{ github.event.inputs.recipes }}
+        run: |
+          cargo build -p wslagent
+          $exe = "target/debug/wslagent.exe"
+          $all = (& $exe list --json --recipes recipes | ConvertFrom-Json) |
+            Where-Object { $_.status -ne 'deprecated' } |
+            ForEach-Object { $_.id }
+          $ids = if ($env:SELECTED) { -split $env:SELECTED } else { $all }
+          New-Item -ItemType Directory -Force tests | Out-Null
+          foreach ($id in $ids) {
+            if ($all -notcontains $id) { throw "unknown recipe: $id" }
+            & $exe test-script $id --recipes recipes -o "tests/$id.sh"
+            if ($LASTEXITCODE) { throw "test-script $id failed" }
+          }
+          "ids=$(ConvertTo-Json -Compress @($ids))" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        with:
+          name: recipe-tests
+          path: tests/
+
+  test:
+    name: ${{ matrix.recipe }} on ${{ matrix.distro }}
+    needs: scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ${{ matrix.distro }}
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: ${{ fromJSON(needs.scripts.outputs.ids) }}
+        distro:
+          - ubuntu:24.04
+          - debian:12
+          - fedora:latest
+          - archlinux:latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: recipe-tests
+      - name: Install, verify, uninstall
+        run: bash "${{ matrix.recipe }}.sh"

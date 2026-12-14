@@ -1,5 +1,13 @@
 # 更新日志
 
+## 未发布
+
+### 新功能
+
+- **`wslagent test-script <id>`**：把某个 Agent 的安装计划生成一个独立的 bash 脚本，在全新的 Linux（临时 WSL 实例或容器）中以 root 运行。脚本会安装、验证、`uninstall --purge`，再检查是否卸载干净。供配方贡献者使用。
+- **配方每日自动验证**：GitHub Actions 每天在 Ubuntu 24.04、Debian 12、Fedora、Arch 容器里对所有配方跑一遍上面的测试，Agent 改了安装方式能第一时间发现。
+- **PyPI 镜像**：`--mirror` 现在也让 pip 和 uv（Aider 的安装器）从国内镜像下载 Python 包。
+
 ## v0.2.0
 
 ### 新功能

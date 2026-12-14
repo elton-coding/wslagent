@@ -96,6 +96,18 @@ enum Command {
     Shortcuts,
     /// 校验配方文件（供配方贡献者和 CI 使用）
     Validate,
+    /// 生成测试某个配方的 bash 脚本：在全新的 Linux（容器或临时 WSL 实例）中以 root 运行，
+    /// 安装、验证、卸载并检查是否卸载干净（供配方贡献者和 CI 使用）
+    TestScript {
+        /// Agent 的 id
+        id: String,
+        /// 使用国内下载镜像：tuna、ustc、aliyun
+        #[arg(long, value_name = "镜像")]
+        mirror: Option<String>,
+        /// 写入文件而不是输出到屏幕
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -150,6 +162,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Validate => validate(&source),
+        Command::TestScript { id, mirror, output } => {
+            manage::test_script(&recipes()?, id, mirror.as_deref(), output.as_deref())
+        }
     }
 }
 

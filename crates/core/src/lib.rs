@@ -5,6 +5,7 @@
 //! - [`preflight`]: environment checks behind `wslagent doctor`.
 //! - [`provision`]: plan and run the creation of an agent's WSL instance.
 //! - [`integrate`]: Windows Terminal profiles and Start menu shortcuts.
+//! - [`selftest`]: standalone scripts that test a recipe in a throwaway Linux.
 
 pub mod distro;
 pub mod integrate;
@@ -12,6 +13,7 @@ pub mod preflight;
 pub mod provision;
 pub mod recipe;
 pub mod secrets;
+pub mod selftest;
 pub mod snapshot;
 pub mod wsl;
 

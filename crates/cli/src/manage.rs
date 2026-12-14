@@ -57,7 +57,7 @@ pub struct InstallArgs {
     /// 环境内联网使用的代理，例如 http://127.0.0.1:10808；none 表示不用代理 [已有环境默认沿用原设置]
     #[arg(long, value_name = "URL")]
     pub proxy: Option<String>,
-    /// 国内下载镜像（apt 软件源、Node.js 和 npm）：tuna、ustc、aliyun；none 表示用官方源 [已有环境默认沿用原设置]
+    /// 国内下载镜像（apt 软件源、Node.js、npm 和 PyPI）：tuna、ustc、aliyun；none 表示用官方源 [已有环境默认沿用原设置]
     #[arg(long, value_name = "镜像")]
     pub mirror: Option<String>,
     /// 从网络下载发行版，而不是从 Microsoft Store
@@ -186,6 +186,32 @@ fn find_recipe<'a>(recipes: &'a [Recipe], id: &str) -> Result<&'a Recipe> {
         let ids: Vec<&str> = recipes.iter().map(|r| r.id.as_str()).collect();
         format!("没有 id 为 {id} 的 Agent。可选：{}", ids.join(", "))
     })
+}
+
+/// `wslagent test-script`: print or save the standalone test script for one recipe.
+pub fn test_script(
+    recipes: &[Recipe],
+    id: &str,
+    mirror: Option<&str>,
+    output: Option<&Path>,
+) -> Result<ExitCode> {
+    let recipe = find_recipe(recipes, id)?;
+    let mirror = mirror
+        .filter(|m| *m != "none")
+        .map(str::parse::<Mirror>)
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let script = wslagent_core::selftest::test_script(recipe, mirror)?;
+    match output {
+        Some(path) => {
+            std::fs::write(path, script).with_context(|| format!("无法写入 {}", path.display()))?;
+            eprintln!("已写入 {}", path.display());
+        }
+        None => {
+            std::io::stdout().write_all(script.as_bytes())?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Whether we can ask the user questions: stdin is a terminal, or

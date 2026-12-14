@@ -10,6 +10,7 @@
 ![backend](https://img.shields.io/badge/backend-WSL2-E95420)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![release](https://img.shields.io/github/v/release/elton-coding/wslagent)
+![recipes](https://github.com/elton-coding/wslagent/actions/workflows/recipes.yml/badge.svg)
 ![status](https://img.shields.io/badge/status-开发中-orange)
 
 简体中文 | [English](README.en.md)
@@ -76,6 +77,8 @@
 | **Aider** | Aider | 老牌开源结对编程工具，每次修改自动提交 Git |
 | **goose** | Linux 基金会 AAIF | 开源通用 Agent，可接入 85+ 模型提供商 |
 | **Grok Build CLI** | xAI | 原 Cursor CLI（Beta） |
+
+所有配方每天由 GitHub Actions 在全新的 Ubuntu、Debian、Fedora、Arch 容器里实际安装、验证、卸载一遍（上方 recipes 徽章），Agent 改了安装方式能第一时间发现。
 
 想要的 Agent 不在列表里？每个 Agent 只是 [`recipes/`](recipes/) 下的一个 YAML 文件，欢迎[提交配方](recipes/README.md#贡献新配方)。
 
@@ -176,7 +179,7 @@ wslagent key rm ANTHROPIC_API_KEY
 
 ### 国内镜像
 
-`--mirror tuna`（也可以是 `ustc`、`aliyun`）让下载尽量走国内镜像：Ubuntu 系统镜像本身（按微软官方清单校验 SHA-256）、apt 软件源、Node.js 和 npm。各 Agent 的安装包仍从官网下载，需要时配合下面的代理一起用。设置会记在环境里，`--mirror none` 恢复官方源：
+`--mirror tuna`（也可以是 `ustc`、`aliyun`）让下载尽量走国内镜像：Ubuntu 系统镜像本身（按微软官方清单校验 SHA-256）、apt 软件源、Node.js、npm 和 PyPI（pip、uv，Aider 会用到）。各 Agent 的安装包仍从官网下载，需要时配合下面的代理一起用。设置会记在环境里，`--mirror none` 恢复官方源：
 
 ```powershell
 wslagent install qwen-code kimi-code --mirror tuna
@@ -260,8 +263,8 @@ cargo build --release      # 生成 target\release\wslagent.exe
 
 - [x] **v0.1** 命令行版本：环境体检、Ubuntu 环境、首批 Agent 配方、安装 / 更新 / 卸载、共用与独立环境、代理与网络诊断
 - [x] **v0.2** 双击即用的引导模式、自动开启 WSL、国内镜像、开始菜单与 Windows Terminal 集成、凭据管理、共享文件夹、快照与恢复、VS Code 打开
-- [ ] **v0.3** 图形窗口界面（Tauri）、Debian / Fedora / Arch 等发行版实测、pip 镜像
-- [ ] **v0.4** 在线配方仓库与社区贡献流程、配方每日自动验证
+- [ ] **v0.3** 图形窗口界面（Tauri）、Debian / Fedora / Arch 等发行版的 WSL 实测（配方已在这些发行版的容器中每日验证）、~~pip 镜像~~（已完成）
+- [ ] **v0.4** 在线配方仓库与社区贡献流程、~~配方每日自动验证~~（已完成）
 - [ ] **v1.0** 代码签名、winget / Scoop 上架、多语言界面
 
 详细设计见 [docs/design.md](docs/design.md)，Agent 安装方式调研见 [docs/agents-research.md](docs/agents-research.md)。

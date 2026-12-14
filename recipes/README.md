@@ -57,5 +57,5 @@ WSLAgent 的安装引擎只读取这些配方，不在代码里写死任何 Agen
 
 1. 复制一个现有配方，改成新的 `id.yaml`。
 2. **安装命令必须来自官方文档或官方仓库**，在 PR 描述中附上链接。
-3. 在全新的 WSL 发行版（推荐 Ubuntu 24.04）中跑一遍 `install` 和 `verify`，再跑一遍 `uninstall --purge`，确认安装脚本放下的文件、写进 `~/.bashrc` / `~/.profile` 的 PATH 设置都被清理干净。安装脚本如果会提问（读 `/dev/tty`），在 `install.env` 里用它提供的环境变量关掉。
+3. 用 `wslagent test-script <id> -o test.sh` 生成测试脚本，在全新的 WSL 实例或容器里以 root 运行（步骤见 [CONTRIBUTING.md](../CONTRIBUTING.md)）。它会安装、`verify`、`uninstall --purge`，并检查卸载后 `verify` 失败、`~/.profile` 里的 PATH 行已删除。安装脚本写进 `~/.bashrc` 的内容和下载缓存要自己再确认一下是否清理干净。安装脚本如果会提问（读 `/dev/tty`），在 `install.env` 里用它提供的环境变量关掉（测试脚本和 WSLAgent 一样在没有终端的情况下运行，会提问的安装脚本会失败或卡住）。
 4. 不确定的字段写上 `# TODO:` 注释，不要猜。
