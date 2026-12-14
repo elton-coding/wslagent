@@ -128,6 +128,9 @@ pub struct Options {
     pub web_download: bool,
     /// Run interactive post-install steps (onboarding wizards) now.
     pub include_interactive: bool,
+    /// Nobody is at the terminal: run steps without one, so an installer
+    /// that asks a question on /dev/tty gets "no" instead of waiting forever.
+    pub unattended: bool,
     /// Run the install steps even for agents that already verify.
     pub reinstall: bool,
     /// Proxy for everything inside the environment (package managers,
@@ -482,6 +485,7 @@ pub struct Plan {
     pub deferred: Vec<Deferred>,
     pub proxy: Option<String>,
     pub mirror: Option<Mirror>,
+    pub unattended: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -645,6 +649,7 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
         deferred,
         proxy: opts.proxy.clone(),
         mirror: opts.mirror,
+        unattended: opts.unattended,
     })
 }
 
@@ -1039,6 +1044,20 @@ pub fn shell_args(instance: &str, user: Option<&str>, script: &str) -> Vec<Strin
     args
 }
 
+/// Turn [`shell_args`] into a command that runs in a new session without a
+/// controlling terminal and with stdin from /dev/null, so installers cannot
+/// open /dev/tty to ask questions. Falls back to plain stdin redirection
+/// where `setsid -w` is unavailable (e.g. BusyBox).
+pub fn without_terminal(mut args: Vec<String>) -> Vec<String> {
+    const WRAPPER: &str = "if setsid -w true 2>/dev/null; then exec setsid -w \"$@\" </dev/null; \
+                           else exec \"$@\" </dev/null; fi";
+    if let Some(at) = args.iter().position(|a| a == "-e") {
+        let wrap = ["sh", "-c", WRAPPER, "sh"].map(str::to_owned);
+        args.splice(at + 1..at + 1, wrap);
+    }
+    args
+}
+
 fn base64(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -1333,10 +1352,17 @@ pub fn execute(plan: &Plan, mut on_event: impl FnMut(Event<'_>)) -> Result<(), E
                 args.clone()
             }
             Action::Shell {
-                as_root, script, ..
+                as_root,
+                script,
+                interactive,
             } => {
                 let user = if *as_root { "root" } else { plan.user.as_str() };
-                shell_args(&plan.instance, Some(user), script)
+                let args = shell_args(&plan.instance, Some(user), script);
+                if plan.unattended && !interactive {
+                    without_terminal(args)
+                } else {
+                    args
+                }
             }
         };
         let status = wsl::run_inherited(&args).map_err(|source| ExecError::Spawn {
@@ -1402,6 +1428,7 @@ verified_at: 2026-12-02
             location: PathBuf::from(r"C:\wsl\default"),
             web_download: false,
             include_interactive: false,
+            unattended: false,
             reinstall: false,
             proxy: None,
             mirror: None,
@@ -1507,6 +1534,15 @@ verified_at: 2026-12-02
     }
 
     #[test]
+    fn unattended_steps_run_without_a_terminal() {
+        let args = without_terminal(shell_args("inst", Some("root"), "echo hi"));
+        let e = args.iter().position(|a| a == "-e").unwrap();
+        assert_eq!(args[e + 1..e + 3], ["sh", "-c"]);
+        assert!(args[e + 3].contains("setsid -w"));
+        assert_eq!(args[e + 4..e + 7], ["sh", "bash", "-lc"]);
+    }
+
+    #[test]
     fn share_paths_and_names() {
         assert_eq!(
             fstab_source(Path::new(r"C:\Users\me\My Code\")).as_deref(),
@@ -1601,6 +1637,7 @@ verified_at: 2026-12-02
         let reinstall = Options {
             reinstall: true,
             include_interactive: true,
+            unattended: false,
             ..opts()
         };
         let plan = super::plan(&[&a], &reinstall, true).unwrap();

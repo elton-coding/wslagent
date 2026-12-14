@@ -23,6 +23,8 @@ install:
     # 默认从 releases.openai.com 下载，失败时回退到 GitHub Releases。
     # 设为 false 可强制走 GitHub Releases（配合镜像/代理时有用）。
     CODEX_INSTALLER_USE_RELEASES_OPENAI_COM: ""
+    # 安装完成后脚本会问 "Start Codex now?"，直接从 /dev/tty 读答案；跳过这个提问
+    CODEX_NON_INTERACTIVE: "1"
   alternatives:
     - name: npm
       requires: { node: ">=22" }
@@ -31,6 +33,12 @@ install:
 bin: codex
 verify: codex --version
 update: curl -fsSL https://chatgpt.com/codex/install.sh | sh   # 官方文档：重新运行安装脚本即更新
+uninstall:
+  # 安装脚本把程序放在 ~/.codex/packages/standalone，~/.local/bin/codex 指向它
+  - rm -f ~/.local/bin/codex
+  - rm -rf ~/.codex/packages/standalone ~/.codex/tmp
+purge:
+  - rm -rf ~/.codex             # 配置、登录状态和会话记录
 
 auth:
   interactive: 运行 codex，选择 "Sign in with ChatGPT"（Plus / Pro / Business / Edu / Enterprise），也支持 API Key 登录

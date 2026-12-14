@@ -473,6 +473,7 @@ pub fn install(recipes: &[Recipe], args: &InstallArgs) -> Result<ExitCode> {
             .unwrap_or_else(|| provision::default_location(&instance)),
         web_download: args.web_download,
         include_interactive: !args.skip_onboard && interactive_terminal,
+        unattended: !interactive_terminal,
         reinstall: args.reinstall,
         proxy,
         mirror,
@@ -723,11 +724,11 @@ pub fn update(recipes: &[Recipe], args: &UpdateArgs) -> Result<ExitCode> {
             .map(|u| format!("$ {u}"))
             .unwrap_or_else(|| "重新运行官方安装脚本".to_owned());
         println!("\n更新 {}（环境 {}）：{how}", recipe.name, record.env);
-        let status = wsl::run_inherited(&provision::shell_args(
+        let status = wsl::run_inherited(&attended(provision::shell_args(
             &record.instance,
             Some(&record.user),
             &provision::update_script(recipe),
-        ))
+        )))
         .context("无法启动 wsl.exe")?;
         if status.success() {
             if let Some(mut latest) = provision::load_env(&record.env) {
@@ -780,11 +781,11 @@ pub fn uninstall(recipes: &[Recipe], args: &UninstallArgs) -> Result<ExitCode> {
     let mut failed = false;
     for (recipe, record, script) in &tasks {
         println!("\n卸载 {}……", recipe.name);
-        let status = wsl::run_inherited(&provision::shell_args(
+        let status = wsl::run_inherited(&attended(provision::shell_args(
             &record.instance,
             Some(&record.user),
             script,
-        ))
+        )))
         .context("无法启动 wsl.exe")?;
         if !status.success() {
             eprintln!("卸载 {} 失败", recipe.name);
@@ -945,6 +946,16 @@ fn env_proxy(name: &str, url: Option<&str>) -> Result<ExitCode> {
         None => println!("已取消环境 {name} 的代理。"),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Without anyone at the terminal, run the command detached from it so an
+/// installer prompt cannot block (see [`provision::without_terminal`]).
+fn attended(args: Vec<String>) -> Vec<String> {
+    if interactive() {
+        args
+    } else {
+        provision::without_terminal(args)
+    }
 }
 
 /// `wslagent code`: open the environment in VS Code's WSL remote.
