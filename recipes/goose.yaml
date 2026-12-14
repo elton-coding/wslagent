@@ -29,7 +29,12 @@ install:
     CONFIGURE: "false"
 
 bin: goose
-verify: command -v goose      # TODO: 确认官方版本命令
+verify: goose --version
+update: goose update
+uninstall:
+  - rm -f ~/.local/bin/goose    # 安装脚本只放了这一个文件
+purge:
+  - rm -rf ~/.config/goose ~/.local/share/goose ~/.local/state/goose   # 配置、会话和日志
 
 auth:
   interactive: 运行 goose configure 选择模型提供商并填写 API Key

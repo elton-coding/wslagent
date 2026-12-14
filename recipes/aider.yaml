@@ -29,7 +29,12 @@ install:
   # 官方不建议使用系统包管理器（apt 等）安装
 
 bin: aider
-verify: command -v aider      # 找不到命令时可尝试 python -m aider
+verify: aider --version
+uninstall:
+  # 安装脚本先装 uv，再用 uv tool 安装 aider-chat；uv 本身可能被别的工具使用，保留
+  - uv tool uninstall aider-chat
+purge:
+  - rm -rf ~/.aider             # 缓存和分析设置；项目里的 .aider* 文件不动
 
 auth:
   # 例：aider --model sonnet --api-key anthropic=<key>
