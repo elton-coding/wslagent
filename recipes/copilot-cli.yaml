@@ -30,6 +30,7 @@ verify: copilot --version
 update: copilot update
 uninstall:
   - rm -f ~/.local/bin/copilot   # 安装脚本只放了这一个文件
+  - rm -rf ~/.cache/copilot
 purge:
   - rm -rf ~/.copilot            # 配置、日志和会话记录
 

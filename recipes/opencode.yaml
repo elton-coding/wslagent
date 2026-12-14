@@ -26,7 +26,13 @@ install:
 bin: opencode
 # 安装脚本依次尝试 $OPENCODE_INSTALL_DIR、$XDG_BIN_DIR、$HOME/bin，最后是 $HOME/.opencode/bin
 path: ~/.opencode/bin
-verify: command -v opencode   # TODO: 确认官方版本命令
+verify: opencode --version
+update: opencode upgrade
+uninstall:
+  # opencode uninstall 只清缓存、不删程序，所以直接删除安装脚本放下的文件
+  - rm -rf ~/.opencode ~/.cache/opencode
+purge:
+  - rm -rf ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode   # 配置、会话、登录信息
 
 auth:
   interactive: 启动 opencode 后在界面中输入 /connect 连接模型提供商

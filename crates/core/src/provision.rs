@@ -713,8 +713,41 @@ fn agent_steps(
             step.check.as_ref(),
         ));
     }
+    if let Some(line) = profile_path_line(recipe) {
+        // Not an Install-phase step: environments that already have the
+        // agent get the line too.
+        let command = format!(
+            "grep -qxF {q} ~/.profile 2>/dev/null || printf '%s\\n' {q} >> ~/.profile",
+            q = shell_quote(&line)
+        );
+        steps.push(Step {
+            display: format!("在 ~/.profile 中加入：{line}"),
+            ..user_step(
+                Phase::Verify,
+                format!("把 {} 加入 PATH", recipe.name),
+                &command,
+                false,
+                None,
+            )
+        });
+    }
     let title = format!("验证 {}", recipe.name);
     steps.push(user_step(Phase::Verify, title, &recipe.verify, false, None));
+}
+
+/// For a recipe whose binary lives outside `~/.local/bin` (always on PATH),
+/// the `~/.profile` line that puts it on PATH in every login shell. Ends in a
+/// `# wslagent:<id>` marker so uninstalling can remove it.
+pub fn profile_path_line(recipe: &Recipe) -> Option<String> {
+    let path = recipe.path.as_deref()?.trim_end_matches('/');
+    let path = path.replacen('~', "$HOME", 1);
+    if path == "$HOME/.local/bin" {
+        return None;
+    }
+    Some(format!(
+        "export PATH=\"{path}:$PATH\"  # wslagent:{}",
+        recipe.id
+    ))
 }
 
 /// Where WSLAgent installs Node.js for the user (`~/.local/share/wslagent/node`).
@@ -1070,6 +1103,14 @@ pub fn uninstall_script(recipe: &Recipe, purge: bool) -> Option<String> {
     }
     if recipe.uninstall.is_empty() {
         return None;
+    }
+    let marker_cleanup;
+    if profile_path_line(recipe).is_some() {
+        marker_cleanup = format!(
+            "if [ -f ~/.profile ]; then sed -i '/  # wslagent:{}$/d' ~/.profile; fi",
+            recipe.id
+        );
+        commands.push(&marker_cleanup);
     }
     Some(agent_script(
         recipe,
@@ -1594,6 +1635,31 @@ verified_at: 2026-12-02
     }
 
     #[test]
+    fn agents_outside_local_bin_get_a_profile_path_line() {
+        let mut a = recipe("alpha", "bzip2");
+        a.path = None;
+        assert_eq!(profile_path_line(&a), None);
+        a.path = Some("~/.local/bin".into());
+        assert_eq!(profile_path_line(&a), None);
+        a.path = Some("~/.alpha/bin/".into());
+        let line = profile_path_line(&a).unwrap();
+        assert_eq!(
+            line,
+            "export PATH=\"$HOME/.alpha/bin:$PATH\"  # wslagent:alpha"
+        );
+        let p = plan(&[&a], &opts(), true).unwrap();
+        let step = p
+            .steps
+            .iter()
+            .find(|s| s.title.ends_with(" 加入 PATH"))
+            .unwrap();
+        assert_eq!(step.phase, Phase::Verify);
+        a.uninstall = vec!["rm -f ~/.alpha/bin/alpha".into()];
+        let script = uninstall_script(&a, false).unwrap();
+        assert!(script.contains("sed -i '/  # wslagent:alpha$/d' ~/.profile"));
+    }
+
+    #[test]
     fn restart_only_when_wsl_conf_changed() {
         let a = recipe("alpha", "bzip2");
         let p = plan(&[&a], &opts(), true).unwrap();
@@ -1695,8 +1761,10 @@ verified_at: 2026-12-02
                 setup,
                 setup,
                 (Phase::Install, Some("alpha")),
+                (Phase::Verify, Some("alpha")), // PATH line
                 (Phase::Verify, Some("alpha")),
                 (Phase::Install, Some("beta")),
+                (Phase::Verify, Some("beta")), // PATH line
                 (Phase::Verify, Some("beta")),
             ]
         );

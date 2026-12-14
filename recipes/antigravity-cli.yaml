@@ -27,6 +27,7 @@ verify: agy --version
 update: agy update
 uninstall:
   - rm -f ~/.local/bin/agy
+  - rm -rf ~/.cache/antigravity
   # 安装脚本在 ~/.bashrc 和 ~/.profile 末尾加了两行 PATH 设置，一并删掉
   - for f in ~/.bashrc ~/.profile; do if [ -f "$f" ]; then sed -i '/^# Added by Antigravity CLI installer$/{N;d}' "$f"; fi; done
 purge:
