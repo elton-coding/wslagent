@@ -135,6 +135,15 @@ mod imp {
         list().iter().any(|d| d.name.eq_ignore_ascii_case(name))
     }
 
+    /// Whether the instance is running (`wsl --list --running --quiet`;
+    /// unlike the state column of `--verbose`, not localized).
+    pub fn is_running(name: &str) -> bool {
+        match run(&["--list", "--running", "--quiet"]) {
+            Ok((true, text)) => text.lines().any(|l| l.trim().eq_ignore_ascii_case(name)),
+            _ => false,
+        }
+    }
+
     /// Run `wsl.exe` attached to the current console (output streams live,
     /// interactive programs work).
     pub fn run_inherited(args: &[String]) -> std::io::Result<std::process::ExitStatus> {
@@ -172,7 +181,9 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{exists, list, run, run_inherited, run_inherited_env, run_quiet, version};
+pub use imp::{
+    exists, is_running, list, run, run_inherited, run_inherited_env, run_quiet, version,
+};
 
 #[cfg(test)]
 mod tests {

@@ -147,6 +147,9 @@ pub enum EnvCommand {
         /// 环境名
         #[arg(long, default_value = DEFAULT_ENV)]
         env: String,
+        /// 环境正在运行时不询问，直接停止后拍快照
+        #[arg(short, long)]
+        yes: bool,
     },
     /// 列出环境的快照
     Snapshots {
@@ -817,7 +820,7 @@ pub fn env(recipes: &[Recipe], command: &EnvCommand) -> Result<ExitCode> {
         EnvCommand::Proxy { url, env } => env_proxy(env, url.as_deref()),
         EnvCommand::Share { path, name, env } => env_share(env, path.as_deref(), name.as_deref()),
         EnvCommand::Unshare { name, env } => env_unshare(env, name),
-        EnvCommand::Snapshot { name, env } => env_snapshot(env, name.as_deref()),
+        EnvCommand::Snapshot { name, env, yes } => env_snapshot(env, name.as_deref(), *yes),
         EnvCommand::Snapshots { env, delete } => env_snapshots(env, delete.as_deref()),
         EnvCommand::Restore { snapshot, env, yes } => {
             let code = env_restore(env, snapshot, *yes)?;
@@ -1081,7 +1084,7 @@ fn gib(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
-fn env_snapshot(env: &str, name: Option<&str>) -> Result<ExitCode> {
+fn env_snapshot(env: &str, name: Option<&str>, yes: bool) -> Result<ExitCode> {
     let record = recorded_env(env)?;
     #[cfg(windows)]
     let default_name = wslagent_core::sys::local_timestamp();
@@ -1102,8 +1105,20 @@ fn env_snapshot(env: &str, name: Option<&str>) -> Result<ExitCode> {
         created_at_unix: provision::now_unix(),
         record,
     };
+    // Exporting the disk needs the instance stopped (the .vhdx is in use otherwise).
+    if wsl::is_running(&snap.record.instance) {
+        println!("拍快照需要先停止环境 {env}，其中正在运行的 Agent 和终端会被关闭。");
+        if !confirmed(yes, "现在停止并拍快照吗？", true)? {
+            return Ok(ExitCode::SUCCESS);
+        }
+        let stop = ["--terminate".to_owned(), snap.record.instance.clone()];
+        if !wsl::run_quiet(&stop).unwrap_or(false) {
+            bail!("无法停止环境 {env}");
+        }
+    }
+    wait_for_disk_release(&snap.record.location.join("ext4.vhdx"));
     std::fs::create_dir_all(snapshot::dir(env)).context("无法创建快照目录")?;
-    println!("正在给环境 {env} 拍快照 {name}（会先停止环境，可能需要几分钟）……");
+    println!("正在给环境 {env} 拍快照 {name}（可能需要几分钟）……");
     let status = wsl::run_inherited(&snapshot::export_args(&snap)).context("无法启动 wsl.exe")?;
     if !status.success() {
         let _ = std::fs::remove_file(snap.disk());
@@ -1117,6 +1132,31 @@ fn env_snapshot(env: &str, name: Option<&str>) -> Result<ExitCode> {
         env_flag(env)
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// WSL keeps a stopped instance's disk attached for a minute or so, and
+/// exporting it meanwhile fails with ERROR_SHARING_VIOLATION. Wait (up to
+/// three minutes) until the file can be opened.
+fn wait_for_disk_release(disk: &std::path::Path) {
+    const SHARING_VIOLATION: i32 = 32;
+    // Deny other writers (share read only): fails while WSL has it open.
+    let locked = || {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1); // FILE_SHARE_READ
+        options
+            .open(disk)
+            .is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+    };
+    if !locked() {
+        return;
+    }
+    println!("等待 WSL 释放环境的磁盘文件（停止后通常需要一分钟左右）……");
+    let start = std::time::Instant::now();
+    while locked() && start.elapsed() < std::time::Duration::from_secs(180) {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
 }
 
 fn env_snapshots(env: &str, delete: Option<&str>) -> Result<ExitCode> {
