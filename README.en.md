@@ -90,6 +90,7 @@ wslagent install claude-code codex       # or name them directly
 wslagent run claude-code                 # start an agent in ~/workspace
 wslagent update                          # update every agent in the environment (or name them: update codex)
 wslagent env shell                       # open a Linux shell
+wslagent self-update                     # update WSLAgent itself (and the install recipes built into it)
 wslagent code                            # open ~/workspace in VS Code (needs the WSL extension)
 wslagent install openclaw --env assistant --isolation strict   # separate, strictly isolated environment
 wslagent env list                        # environments and their agents
@@ -107,6 +108,8 @@ New environments use Ubuntu 24.04 by default; `--distro Debian`, `--distro Fedor
 Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). `wslagent env proxy <URL|none>` changes it for an existing environment. With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host. Not sure? `wslagent doctor --network` tests access from inside each environment, looks for common local proxy ports (Clash 7890, v2rayN 10808, …) and prints the command to fix it.
 
 Agents that need Node.js (such as the npm-installed Gemini CLI) get the official Node.js LTS from nodejs.org, checksum-verified, installed into the environment automatically.
+
+Guided mode checks the GitHub releases page once at startup for a new version and sends nothing else; set `WSLAGENT_NO_UPDATE_CHECK=1` to turn that off. Versions up to v0.2.1 have no `self-update`: download the new `wslagent.exe` once by hand.
 
 Every install shows the full list of steps and commands first; `--dry-run` only shows them. Re-running an interrupted install skips what is already done.
 

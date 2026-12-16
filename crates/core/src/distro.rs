@@ -134,6 +134,21 @@ pub fn download(
     Err("网络多次中断，下载没有完成".into())
 }
 
+/// Run curl once for [`download`], showing its progress bar. Returns its exit
+/// code, or `None` when it cannot be started.
+pub fn curl_resume(url: &str, part: &Path, proxy: Option<&str>) -> Option<i32> {
+    let mut curl = std::process::Command::new("curl.exe");
+    curl.args(["-fL", "--progress-bar", "--connect-timeout", "20"])
+        // Give up on a stalled connection so it can be resumed.
+        .args(["--speed-limit", "1024", "--speed-time", "30"])
+        .args(["-C", "-"]);
+    if let Some(proxy) = proxy {
+        curl.args(["--proxy", proxy]);
+    }
+    let status = curl.arg("-o").arg(part).arg(url).status().ok()?;
+    Some(status.code().unwrap_or(-1))
+}
+
 /// Lowercase hex SHA-256 of a file.
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};

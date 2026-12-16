@@ -3,6 +3,7 @@
 //! network/proxy and launching, using the same code as the subcommands.
 
 use crate::manage::{self, InstallArgs, UpdateArgs, confirm, prompt};
+use crate::selfupdate::{self, BackgroundCheck, SelfUpdateArgs};
 use anyhow::Result;
 use std::process::ExitCode;
 use wslagent_core::preflight::{self, SetupAction};
@@ -16,6 +17,7 @@ pub fn run(recipes: &[Recipe]) -> Result<ExitCode> {
         env!("CARGO_PKG_VERSION")
     );
 
+    let mut update = BackgroundCheck::start();
     if !ensure_wsl()? {
         return Ok(ExitCode::SUCCESS);
     }
@@ -37,6 +39,12 @@ pub fn run(recipes: &[Recipe]) -> Result<ExitCode> {
             ("体检（含网络检测）", Action::Doctor),
             ("查看环境", Action::Envs),
         ]);
+        let update_label = update
+            .newer()
+            .map(|v| format!("更新 WSLAgent 到 {v}（当前 {}）", env!("CARGO_PKG_VERSION")));
+        if let Some(label) = &update_label {
+            items.push((label, Action::SelfUpdate));
+        }
         for (i, (label, action)) in items.iter().enumerate() {
             let verb = if matches!(action, Action::Launch(_)) {
                 "启动 "
@@ -48,6 +56,12 @@ pub fn run(recipes: &[Recipe]) -> Result<ExitCode> {
         println!("   0. 退出");
         let choice = prompt("\n输入编号：")?;
         if choice.is_empty() || choice == "0" {
+            // The answer may have come after the menu was printed.
+            if update_label.is_none()
+                && let Some(v) = update.newer()
+            {
+                println!("\nWSLAgent 有新版本 {v}，运行 wslagent self-update 即可更新。");
+            }
             return Ok(ExitCode::SUCCESS);
         }
         let Some((_, action)) = choice
@@ -75,7 +89,16 @@ pub fn run(recipes: &[Recipe]) -> Result<ExitCode> {
             Action::Shell => manage::env_shell(DEFAULT_ENV),
             Action::Doctor => crate::doctor(crate::network_hosts(recipes), true, false),
             Action::Envs => manage::env_list(),
+            Action::SelfUpdate => selfupdate::self_update(&SelfUpdateArgs {
+                yes: true,
+                ..Default::default()
+            }),
         };
+        // This process is still the old version.
+        if matches!(action, Action::SelfUpdate) && result.is_ok() {
+            println!("请重新打开 WSLAgent。");
+            return Ok(ExitCode::SUCCESS);
+        }
         if let Err(e) = result {
             println!("\n出错了：{e:#}");
         }
@@ -89,6 +112,7 @@ enum Action<'a> {
     Shell,
     Doctor,
     Envs,
+    SelfUpdate,
 }
 
 /// Recipes installed in any environment, in recipe order.

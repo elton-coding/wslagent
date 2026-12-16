@@ -135,6 +135,7 @@ wslagent run claude-code                 # 在 ~/workspace 中启动 Agent
 wslagent run claude-code -- --version    # -- 之后的参数原样传给 Agent
 wslagent update                          # 把环境里的 Agent 都更新到最新版本（也可以指定，如 update codex）
 wslagent env shell                       # 打开 Linux 终端
+wslagent self-update                     # 把 WSLAgent 自己更新到最新版本（安装配方也随之更新）
 wslagent code                            # 用 VS Code 打开 ~/workspace（需要 VS Code 的 WSL 扩展）
 ```
 
@@ -226,7 +227,7 @@ cargo build --release      # 生成 target\release\wslagent.exe
 - **只用官方来源**：配方中的安装地址必须来自 Agent 官网或官方仓库
 - **默认隔离**：默认采用"标准"隔离，Agent 看不到你的 Windows 磁盘，只能访问你用 `env share` 指定的文件夹
 - **凭据不落盘**：API Key 保存在 Windows 凭据管理器中，只在启动 Agent 时以环境变量传入
-- **不收集数据**：WSLAgent 本身不上传任何使用数据
+- **不收集数据**：WSLAgent 本身不上传任何使用数据。引导模式启动时会访问一次 GitHub 的发布页，看有没有新版本；设置环境变量 `WSLAGENT_NO_UPDATE_CHECK=1` 可以关闭
 
 ## 常见问题
 
@@ -258,6 +259,12 @@ cargo build --release      # 生成 target\release\wslagent.exe
 <summary><b>公司电脑能用吗？</b></summary>
 
 取决于公司的策略。如果组策略禁用了 WSL 或虚拟化，WSLAgent 会明确提示，不会尝试绕过。
+</details>
+
+<details>
+<summary><b>怎么更新 WSLAgent？</b></summary>
+
+运行 `wslagent self-update`，或者在引导模式的菜单里选"更新 WSLAgent"（有新版本时才出现）。已安装的 Agent 和环境不受影响。v0.2.1 及更早的版本没有这个命令，需要重新下载一次 `wslagent.exe` 替换旧文件。
 </details>
 
 ## 路线图

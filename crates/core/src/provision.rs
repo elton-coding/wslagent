@@ -1413,22 +1413,19 @@ fn install_from_image(plan: &Plan, on_event: &mut impl FnMut(Event<'_>)) -> Resu
     use std::process::Command;
 
     // The proxy is meant for the environment, but usually listens on Windows.
-    let proxy_args: Vec<&str> = match &plan.proxy {
-        Some(p) => vec!["--proxy", p],
-        None => vec![],
-    };
-    let fetch_info = |proxy: &[&str]| {
+    let proxy = plan.proxy.as_deref();
+    let fetch_info = |proxy: Option<&str>| {
         let out = Command::new("curl.exe")
             .args(["-fsSL", "--connect-timeout", "15", "--max-time", "60"])
-            .args(proxy)
+            .args(proxy.map(|p| ["--proxy", p]).into_iter().flatten())
             .arg(distro::DISTRIBUTION_INFO_URL)
             .output()
             .ok()?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         out.status.success().then_some(text)
     };
-    let info = fetch_info(&proxy_args)
-        .or_else(|| plan.proxy.as_ref().and_then(|_| fetch_info(&[])))
+    let info = fetch_info(proxy)
+        .or_else(|| proxy.and_then(|_| fetch_info(None)))
         .ok_or("无法获取微软的发行版列表")?;
     let image = distro::find_image(&info, &plan.distro)
         .ok_or_else(|| format!("发行版列表中没有 {}", plan.distro))?;
@@ -1439,13 +1436,13 @@ fn install_from_image(plan: &Plan, on_event: &mut impl FnMut(Event<'_>)) -> Resu
     if let Some(mirror) = plan.mirror
         && let Some(url) = distro::mirror_url(&image.url, mirror)
     {
-        sources.push((url.clone(), mirror.label().to_owned(), vec![]));
-        if plan.proxy.is_some() {
+        sources.push((url.clone(), mirror.label().to_owned(), None));
+        if proxy.is_some() {
             let label = format!("{}（经代理）", mirror.label());
-            sources.push((url, label, proxy_args.clone()));
+            sources.push((url, label, proxy));
         }
     }
-    sources.push((image.url.clone(), "官方地址".to_owned(), proxy_args));
+    sources.push((image.url.clone(), "官方地址".to_owned(), proxy));
 
     let name = image.url.rsplit('/').next().unwrap_or("distro.wsl");
     let dir = data_dir().join("downloads");
@@ -1457,20 +1454,7 @@ fn install_from_image(plan: &Plan, on_event: &mut impl FnMut(Event<'_>)) -> Resu
         result = distro::download(
             &file,
             &image.sha256,
-            |part| {
-                Command::new("curl.exe")
-                    .args(["-fL", "--progress-bar", "--connect-timeout", "20"])
-                    // Give up on a stalled connection so it can be resumed.
-                    .args(["--speed-limit", "1024", "--speed-time", "30"])
-                    .args(["-C", "-"])
-                    .args(proxy)
-                    .arg("-o")
-                    .arg(part)
-                    .arg(url)
-                    .status()
-                    .ok()
-                    .map(|s| s.code().unwrap_or(-1))
-            },
+            |part| distro::curl_resume(url, part, *proxy),
             |n| {
                 on_event(Event::Note("下载中断，接着已下载的部分继续".into()));
                 std::thread::sleep(std::time::Duration::from_secs(u64::from(n.min(5)) * 2));

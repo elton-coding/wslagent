@@ -7,6 +7,7 @@ use wslagent_core::recipe::{self, Recipe};
 
 mod keys;
 mod manage;
+mod selfupdate;
 mod setup;
 mod wizard;
 
@@ -94,6 +95,8 @@ enum Command {
     },
     /// 重新生成开始菜单快捷方式和 Windows Terminal 配置（安装、卸载后会自动更新）
     Shortcuts,
+    /// 把 WSLAgent 自己更新到最新版本（安装配方也随程序一起更新）
+    SelfUpdate(selfupdate::SelfUpdateArgs),
     /// 校验配方文件（供配方贡献者和 CI 使用）
     Validate,
     /// 生成测试某个配方的 bash 脚本：在全新的 Linux（容器或临时 WSL 实例）中以 root 运行，
@@ -112,6 +115,9 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Ok(exe) = std::env::current_exe() {
+        wslagent_core::selfupdate::cleanup(&exe);
+    }
     let code = match run(cli) {
         Ok(code) => code,
         Err(e) => {
@@ -161,6 +167,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             manage::refresh_launchers(&recipes()?);
             Ok(ExitCode::SUCCESS)
         }
+        Command::SelfUpdate(args) => selfupdate::self_update(args),
         Command::Validate => validate(&source),
         Command::TestScript { id, mirror, output } => {
             manage::test_script(&recipes()?, id, mirror.as_deref(), output.as_deref())
@@ -188,6 +195,7 @@ pub(crate) fn doctor(network_hosts: Vec<String>, network: bool, json: bool) -> R
         network_hosts: network_hosts.clone(),
     });
     if network {
+        report.checks.push(selfupdate::version_check());
         report
             .checks
             .extend(manage::env_network_checks(&network_hosts));

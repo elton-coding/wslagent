@@ -138,6 +138,12 @@
 - 开始菜单 `WSLAgent` 文件夹下每个 Agent 一个快捷方式；每次安装、卸载、删除或恢复环境后整体重建。
 - `wslagent code`：`code --remote wsl+<实例> ~/workspace`。
 
+### SelfUpdate
+
+- 最新版本号取自 `github.com/elton-coding/wslagent/releases/latest` 的跳转地址，不用 API，没有访问频率限制。预发布版本不算新版本。
+- 从该版本的发布页下载 `SHA256SUMS.txt` 和 `wslagent.exe`，校验后先运行一次 `--version`，再替换。校验文件和程序来自同一处，只能发现下载损坏；防篡改要等代码签名（v1.0）。
+- Windows 不允许覆盖正在运行的程序，但允许改名：当前程序改名为 `wslagent.exe.old`，新程序放到原位，旧文件在下次启动时删除。中途失败会恢复原样。
+
 ## 命令行
 
 已实现：
@@ -159,6 +165,7 @@ wslagent env list | shell [NAME] | proxy [URL|none] | share [PATH] [--name N] | 
              | snapshot [--name N] | snapshots [--delete N] | restore NAME [-y] | remove NAME [-y]
 wslagent key set NAME | list | rm NAME
 wslagent shortcuts
+wslagent self-update [--check] [--proxy URL] [-y]
 wslagent validate
 wslagent test-script <agent> [--mirror M] [-o FILE]
 ```
