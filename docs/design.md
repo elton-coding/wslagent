@@ -127,7 +127,9 @@
 - `wslagent env proxy <URL|none>` 修改已有环境的代理。
 - 已知问题：Windows 代理软件开 TUN 模式时，WSL 镜像网络会把 TUN 网卡当作默认路由，环境内连接能建立但收不到数据。用 `--proxy` 指向代理软件的本地端口即可绕开。
 - `doctor --network` 除了在 Windows 上直连各下载地址，还会在每个环境内用 curl 实际访问（经过环境的代理设置），并扫描 127.0.0.1 上常见的代理端口、读取 `.wslconfig` 的 `networkingMode`，失败时给出具体的修复命令。
-- `--mirror tuna|ustc|aliyun`：发行版镜像文件、apt 软件源、Node.js（`index.tab` 和 `SHASUMS256.txt` 与官方同结构）、npm registry 和 PyPI（写入 `/etc/profile.d/wslagent-mirror.sh` 的 `PIP_INDEX_URL`、`UV_DEFAULT_INDEX`，Aider 的 uv 安装器会用到）走国内镜像；记在环境记录里。dnf / pacman 镜像尚未实现。
+- `--mirror tuna|ustc|aliyun`：发行版镜像文件、apt 软件源、Node.js（`index.tab` 和 `SHASUMS256.txt` 与官方同结构）、npm registry 和 PyPI（写入 `/etc/profile.d/wslagent-mirror.sh` 的 `PIP_INDEX_URL`、`UV_DEFAULT_INDEX`，Aider 的 uv 安装器会用到）走国内镜像；记在环境记录里。Fedora 通过 `/etc/dnf/repos.override.d/99-wslagent.repo` 覆盖软件源（不改发行版自带的 repo 文件），Arch 改写 `/etc/pacman.d/mirrorlist`（保留备份）。
+- 设置了镜像或代理时，系统镜像由 WSLAgent 自己用 curl 下载：依次尝试镜像站直连、镜像站经代理、官方地址（经代理），断线续传，按微软清单校验 SHA-256 后 `wsl --install --from-file`；都失败才退回 `wsl --install`。
+- 实测镜像站直连并不总比代理快（2026-12，直连经常停住，代理稳定），所以环境内同时设置了代理和镜像时，访问镜像站也走代理，不加 `no_proxy` 例外。
 - 引导模式在镜像网络模式下发现本机代理端口时建议使用代理；没有代理且系统语言是中文时建议使用镜像。
 
 ### Launcher
@@ -167,7 +169,7 @@ wslagent test-script <agent> [--mirror M] [-o FILE]
 |---|---|
 | v0.1 | 命令行；环境检测 + WSL 安装；Ubuntu；首批配方 |
 | v0.2 | 引导模式；自动开启 WSL；国内镜像；开始菜单和 Windows Terminal；凭据管理器；共享文件夹；快照与恢复 |
-| v0.3 | Tauri 图形窗口；其他发行版的 WSL 实测；dnf / pacman 镜像（pip 镜像已完成） |
+| v0.3 | Tauri 图形窗口（Debian / Fedora / Arch 的 WSL 实测和 pip / dnf / pacman 镜像已完成） |
 | v0.4 | 签名的远程配方仓库；社区贡献流程（配方每日自动验证已完成） |
 | v1.0 | 代码签名；winget / Scoop 上架；多语言 |
 
@@ -175,4 +177,4 @@ wslagent test-script <agent> [--mirror M] [-o FILE]
 
 - 公司电脑禁用 WSL 或虚拟化：检测后明确告知，不绕过。
 - GitHub 托管的 Windows 构建机不支持嵌套虚拟化，跑不了 WSL2：单元测试模拟 `wsl.exe`，端到端测试用自托管机器。
-- Agent 安装方式变化快：`.github/workflows/recipes.yml` 每天在 Ubuntu 24.04、Debian 12、Fedora、Arch 容器里用 `test-script` 跑所有配方的安装、验证和卸载，配方改动推到 main 时也会跑；失败时 GitHub 会通知仓库维护者。容器不是 WSL（没有 systemd 等），WSL 专有的部分仍需人工实测。
+- Agent 安装方式变化快：`.github/workflows/recipes.yml` 每天在 Ubuntu 24.04、Debian 13、Fedora、Arch 容器里用 `test-script` 跑所有配方的安装、验证和卸载，配方改动推到 main 时也会跑；失败时 GitHub 会通知仓库维护者。容器不是 WSL（没有 systemd、软件源文件和密钥环的初始状态也不同），WSL 专有的部分仍需人工实测。

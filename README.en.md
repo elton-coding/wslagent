@@ -100,7 +100,9 @@ wslagent env snapshot --name before-refactor   # snapshot (stops the environment
 wslagent key set ANTHROPIC_API_KEY       # store an API key in Credential Manager (key list / key rm)
 ```
 
-`--mirror tuna` (or `ustc`, `aliyun`) downloads the Ubuntu image (verified against Microsoft's distribution list), apt packages, Node.js, npm packages and Python packages (pip and uv, used by Aider) from a mirror in mainland China. Agent installers still come from their official sites. The setting is remembered per environment; `--mirror none` goes back to the official sources.
+`--mirror tuna` (or `ustc`, `aliyun`) downloads the Ubuntu, Fedora or Arch image (verified against Microsoft's distribution list), apt / dnf / pacman packages, Node.js, npm packages and Python packages (pip and uv, used by Aider) from a mirror in mainland China. Agent installers still come from their official sites. The setting is remembered per environment; `--mirror none` goes back to the official sources.
+
+New environments use Ubuntu 24.04 by default; `--distro Debian`, `--distro FedoraLinux-45` and `--distro archlinux` are tested too.
 
 Behind a proxy? `--proxy http://127.0.0.1:10808` makes package managers, installers and the agents themselves use it; the setting is remembered per environment (`--proxy none` clears it). `wslagent env proxy <URL|none>` changes it for an existing environment. With WSL's mirrored networking, `127.0.0.1` inside the environment is the Windows host. Not sure? `wslagent doctor --network` tests access from inside each environment, looks for common local proxy ports (Clash 7890, v2rayN 10808, …) and prints the command to fix it.
 
@@ -130,7 +132,7 @@ A windowed GUI and `winget install WSLAgent` are planned.
 
 - [x] **v0.1** CLI: preflight, Ubuntu environments, first agent recipes, install / update / uninstall, shared and separate environments, proxy and network diagnostics
 - [x] **v0.2** Double-click guided mode, automatic WSL setup, mirrors, Start menu and Windows Terminal integration, credential storage, shared folders, snapshots and restore, VS Code
-- [ ] **v0.3** Windowed GUI (Tauri), Debian / Fedora / Arch tested as WSL environments (recipes are already checked daily in containers of these distros), ~~pip mirrors~~ (done)
+- [ ] **v0.3** Windowed GUI (Tauri), ~~tested Debian / Fedora / Arch environments~~ (done), ~~pip / dnf / pacman mirrors~~ (done)
 - [ ] **v0.4** Online recipe registry, community contributions, ~~daily recipe verification~~ (done)
 - [ ] **v1.0** Code signing, winget / Scoop, localization
 

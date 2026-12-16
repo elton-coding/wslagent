@@ -140,10 +140,11 @@ wslagent code                            # 用 VS Code 打开 ~/workspace（需�
 
 ### 环境
 
-一个**环境**就是一个由 WSLAgent 管理的 WSL 实例（名为 `wslagent-<环境名>`）。默认所有 Agent 都装进 `default` 环境，共用 `~/workspace`；想把某个 Agent 隔离开，就放进另一个环境：
+一个**环境**就是一个由 WSLAgent 管理的 WSL 实例（名为 `wslagent-<环境名>`）。默认所有 Agent 都装进 `default` 环境，共用 `~/workspace`；想把某个 Agent 隔离开，就放进另一个环境。新环境默认用 Ubuntu 24.04，也可以选 Debian、Fedora 或 Arch Linux：
 
 ```powershell
 wslagent install openclaw --env assistant --isolation strict   # 新建 assistant 环境，严格隔离
+wslagent install codex --env fedora --distro FedoraLinux-45    # 用别的发行版（Debian、FedoraLinux-45、archlinux）
 wslagent env list                                              # 查看所有环境和其中的 Agent
 wslagent uninstall codex                                       # 从环境中卸载 Agent（--purge 同时删除配置）
 wslagent env remove assistant                                  # 删除整个环境
@@ -179,7 +180,7 @@ wslagent key rm ANTHROPIC_API_KEY
 
 ### 国内镜像
 
-`--mirror tuna`（也可以是 `ustc`、`aliyun`）让下载尽量走国内镜像：Ubuntu 系统镜像本身（按微软官方清单校验 SHA-256）、apt 软件源、Node.js、npm 和 PyPI（pip、uv，Aider 会用到）。各 Agent 的安装包仍从官网下载，需要时配合下面的代理一起用。设置会记在环境里，`--mirror none` 恢复官方源：
+`--mirror tuna`（也可以是 `ustc`、`aliyun`）让下载尽量走国内镜像：Ubuntu、Fedora、Arch 的系统镜像（按微软官方清单校验 SHA-256；Debian 没有国内镜像，从官方地址下载）、apt / dnf / pacman 软件源、Node.js、npm 和 PyPI（pip、uv，Aider 会用到）。各 Agent 的安装包仍从官网下载，需要时配合下面的代理一起用。设置会记在环境里，`--mirror none` 恢复官方源：
 
 ```powershell
 wslagent install qwen-code kimi-code --mirror tuna
@@ -263,7 +264,7 @@ cargo build --release      # 生成 target\release\wslagent.exe
 
 - [x] **v0.1** 命令行版本：环境体检、Ubuntu 环境、首批 Agent 配方、安装 / 更新 / 卸载、共用与独立环境、代理与网络诊断
 - [x] **v0.2** 双击即用的引导模式、自动开启 WSL、国内镜像、开始菜单与 Windows Terminal 集成、凭据管理、共享文件夹、快照与恢复、VS Code 打开
-- [ ] **v0.3** 图形窗口界面（Tauri）、Debian / Fedora / Arch 等发行版的 WSL 实测（配方已在这些发行版的容器中每日验证）、~~pip 镜像~~（已完成）
+- [ ] **v0.3** 图形窗口界面（Tauri）、~~Debian / Fedora / Arch 发行版实测~~（已完成）、~~pip / dnf / pacman 镜像~~（已完成）
 - [ ] **v0.4** 在线配方仓库与社区贡献流程、~~配方每日自动验证~~（已完成）
 - [ ] **v1.0** 代码签名、winget / Scoop 上架、多语言界面
 

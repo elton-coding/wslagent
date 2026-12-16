@@ -1353,6 +1353,7 @@ fn env_remove(name: &str, yes: bool) -> Result<ExitCode> {
     let record = provision::load_env(name);
     if !wsl::exists(&instance) {
         provision::delete_env(name);
+        wslagent_core::integrate::cleanup_instance_folder(&instance);
         println!("没有找到环境 {name} 的 WSL 实例 {instance}，已清理记录。");
         return Ok(ExitCode::SUCCESS);
     }
@@ -1376,6 +1377,7 @@ fn env_remove(name: &str, yes: bool) -> Result<ExitCode> {
         .unwrap_or_else(|| provision::default_location(&instance));
     provision::cleanup_location(&location);
     provision::delete_env(name);
+    wslagent_core::integrate::cleanup_instance_folder(&instance);
     println!("已删除环境 {name}。");
     let snaps = snapshot::list(name);
     if !snaps.is_empty() {

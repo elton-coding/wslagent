@@ -5,8 +5,21 @@
 ### 新功能
 
 - **`wslagent test-script <id>`**：把某个 Agent 的安装计划生成一个独立的 bash 脚本，在全新的 Linux（临时 WSL 实例或容器）中以 root 运行。脚本会安装、验证、`uninstall --purge`，再检查是否卸载干净。供配方贡献者使用。
-- **配方每日自动验证**：GitHub Actions 每天在 Ubuntu 24.04、Debian 12、Fedora、Arch 容器里对所有配方跑一遍上面的测试，Agent 改了安装方式能第一时间发现。
-- **PyPI 镜像**：`--mirror` 现在也让 pip 和 uv（Aider 的安装器）从国内镜像下载 Python 包。
+- **配方每日自动验证**：GitHub Actions 每天在 Ubuntu 24.04、Debian 13、Fedora、Arch 容器里对所有配方跑一遍上面的测试，Agent 改了安装方式能第一时间发现。
+- **Debian、Fedora、Arch Linux 环境**：新建环境时用 `--distro Debian`、`--distro FedoraLinux-45`、`--distro archlinux` 选择，三者都在真实 WSL 中测试过安装、启动和卸载。
+- **更多国内镜像**：`--mirror` 现在也覆盖 Fedora 和 Arch 的系统镜像、dnf（Fedora）和 pacman（Arch）软件源，以及 pip 和 uv（Aider 的安装器）用的 PyPI。
+
+### 改进
+
+- 下载系统镜像时断线会自动接着下载，不再从头开始；实在下不完，下次运行也会接着已下载的部分。
+- 设置了 `--proxy` 时，系统镜像也通过代理下载；镜像站直连失败时会改走代理再试。
+
+### 修复
+
+- Arch Linux 环境因为没有初始化 pacman 密钥环，装不了任何软件包。
+- Debian 的 WSL 镜像使用 `0000debian.sources`，`--mirror` 对它不起作用。
+- 没有 systemd 用户服务时，卸载 OpenClaw 会中途失败。
+- `env remove` 之后，开始菜单里会留下一个空的 `wslagent-<环境名>` 文件夹。
 
 ## v0.2.0
 

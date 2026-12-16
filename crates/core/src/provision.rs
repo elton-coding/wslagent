@@ -220,14 +220,21 @@ impl FromStr for Mirror {
 }
 
 /// apt source files WSLAgent may rewrite (a `.wslagent-orig` backup is kept).
-const APT_SOURCES: &str = "/etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list";
+const APT_SOURCES: &str = "/etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/0000debian.sources /etc/apt/sources.list";
 
 /// Where the PyPI mirror settings live; sourced by every login shell.
 pub const MIRROR_PROFILE: &str = "/etc/profile.d/wslagent-mirror.sh";
 
-/// Root script that points apt, pip and uv at `mirror`, or with `None`
-/// restores the original apt sources if WSLAgent changed them and drops the
-/// PyPI settings. Other package managers are left alone.
+/// dnf5 (Fedora 41 and later) applies the files in this directory on top of
+/// the distro's own repository files, wherever those live.
+const DNF_OVERRIDE: &str = "/etc/dnf/repos.override.d/99-wslagent.repo";
+/// Backed up like the apt source files.
+const PACMAN_MIRRORLIST: &str = "/etc/pacman.d/mirrorlist";
+
+/// Root script that points apt, dnf (Fedora), pacman (Arch Linux), pip and uv
+/// at `mirror`, or with `None` restores the original sources if WSLAgent
+/// changed them and drops the PyPI settings. Other package managers and
+/// distros are left alone.
 pub fn mirror_script(mirror: Option<Mirror>) -> String {
     match mirror {
         Some(m) => format!(
@@ -237,6 +244,22 @@ for f in {APT_SOURCES}; do
   [ -f "$f.wslagent-orig" ] || cp "$f" "$f.wslagent-orig"
   sed -E 's#https?://(archive|security|ports)\.ubuntu\.com/ubuntu(-ports)?/?#{base}/ubuntu\2/#g; s#https?://(deb|security)\.debian\.org/debian(-security)?/?#{base}/debian\2/#g' "$f.wslagent-orig" > "$f"
 done
+if [ -d /etc/dnf/repos.override.d ] && grep -q '^ID=fedora$' /etc/os-release; then
+  cat > {DNF_OVERRIDE} <<'WSLAGENT_EOF'
+# 由 WSLAgent 生成：dnf 使用 {label}
+[fedora]
+baseurl={base}/fedora/releases/$releasever/Everything/$basearch/os/
+metalink=
+[updates]
+baseurl={base}/fedora/updates/$releasever/Everything/$basearch/
+metalink=
+WSLAGENT_EOF
+fi
+f={PACMAN_MIRRORLIST}
+if [ -f "$f" ] && grep -q '^ID=arch$' /etc/os-release; then
+  [ -f "$f.wslagent-orig" ] || cp "$f" "$f.wslagent-orig"
+  echo 'Server = {base}/archlinux/$repo/os/$arch' > "$f"
+fi
 cat > {MIRROR_PROFILE} <<'WSLAGENT_EOF'
 # 由 WSLAgent 生成：pip 和 uv 使用 {label}
 export PIP_INDEX_URL={pypi} UV_DEFAULT_INDEX={pypi}
@@ -247,10 +270,10 @@ WSLAGENT_EOF
             pypi = m.pypi_index(),
         ),
         None => format!(
-            r#"for f in {APT_SOURCES}; do
+            r#"for f in {APT_SOURCES} {PACMAN_MIRRORLIST}; do
   if [ -f "$f.wslagent-orig" ]; then mv -f "$f.wslagent-orig" "$f"; fi
 done
-rm -f {MIRROR_PROFILE}
+rm -f {MIRROR_PROFILE} {DNF_OVERRIDE}
 "#
         ),
     }
@@ -454,12 +477,11 @@ pub enum Phase {
 pub enum Action {
     /// Run `wsl.exe` with these arguments.
     Wsl(Vec<String>),
-    /// Create the instance with these `wsl --install` arguments, first trying
-    /// to download the distro image from `mirror` (see [`crate::distro`]).
-    CreateInstance {
-        args: Vec<String>,
-        mirror: Option<Mirror>,
-    },
+    /// Create the instance: download the distro image ourselves (see
+    /// [`crate::distro`]) and, if that fails, run `wsl.exe` with these
+    /// `--install` arguments. Used when a mirror or proxy is set, which
+    /// `wsl --install` knows nothing about.
+    CreateInstance(Vec<String>),
     /// Run a bash script inside the instance.
     Shell {
         as_root: bool,
@@ -540,15 +562,17 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
             args.push("--web-download".to_owned());
         }
         let mut step = setup_wsl_step(format!("创建 WSL 实例 {instance}（{}）", opts.distro), args);
-        if let Some(m) = opts.mirror {
+        let source = match (opts.mirror, &opts.proxy) {
+            (Some(m), _) => Some(format!("优先从{}下载发行版镜像", m.label())),
+            (None, Some(_)) => Some("通过代理下载发行版镜像".to_owned()),
+            (None, None) => None,
+        };
+        if let Some(source) = source {
             let Action::Wsl(args) = step.action else {
                 unreachable!("setup_wsl_step builds a Wsl action")
             };
-            step.display = format!("（优先从{}下载发行版镜像）{}", m.label(), step.display);
-            step.action = Action::CreateInstance {
-                args,
-                mirror: Some(m),
-            };
+            step.display = format!("（{source}）{}", step.display);
+            step.action = Action::CreateInstance(args);
         }
         steps.push(step);
     }
@@ -569,7 +593,11 @@ pub fn plan(recipes: &[&Recipe], opts: &Options, instance_exists: bool) -> Resul
     steps.push(match opts.mirror {
         Some(m) => root_step(
             "配置软件源镜像",
-            format!("apt、pip 和 uv 使用{}（{}）", m.label(), m.apt_base()),
+            format!(
+                "系统软件源、pip 和 uv 使用{}（{}）",
+                m.label(),
+                m.apt_base()
+            ),
             mirror_script(Some(m)),
         ),
         None => root_step(
@@ -989,6 +1017,13 @@ elif command -v dnf >/dev/null 2>&1; then
 elif command -v zypper >/dev/null 2>&1; then
   zypper --non-interactive install {zypper}
 elif command -v pacman >/dev/null 2>&1; then
+  # Arch Linux 的 WSL 镜像把生成签名密钥环留给首次启动向导，WSLAgent 不运行它
+  # （中断过的 pacman 会留下空的密钥环，所以看里面有没有密钥）
+  if [ -z "$(ls /etc/pacman.d/gnupg/private-keys-v1.d 2>/dev/null)" ] ||
+    ! pacman-key --list-keys 2>/dev/null | grep -q '@archlinux.org'; then
+    pacman-key --init
+    pacman-key --populate
+  fi
   pacman -Syu --noconfirm --needed {pacman}
 elif command -v apk >/dev/null 2>&1; then
   apk add --no-cache {apk}
@@ -1368,54 +1403,86 @@ pub enum ExecError {
     Failed { title: String, code: i32 },
 }
 
-/// Download the distro image from `mirror`, verify it and install it with
-/// `wsl --install --from-file`. `Err` explains why the caller should fall
-/// back to a plain `wsl --install`.
+/// Create the instance from the distro's official `.wsl` image, downloaded
+/// from the mirror if it has a copy, else from the official address (through
+/// the proxy, if one is set). `Err` explains why the caller should fall back
+/// to a plain `wsl --install`.
 #[cfg(windows)]
-fn install_from_mirror(
-    plan: &Plan,
-    mirror: Mirror,
-    on_event: &mut impl FnMut(Event<'_>),
-) -> Result<(), String> {
+fn install_from_image(plan: &Plan, on_event: &mut impl FnMut(Event<'_>)) -> Result<(), String> {
     use crate::{distro, wsl};
     use std::process::Command;
 
-    let info = Command::new("curl.exe")
-        .args(["-fsSL", "--max-time", "60", distro::DISTRIBUTION_INFO_URL])
-        .output()
-        .map_err(|e| format!("无法运行 curl.exe：{e}"))?;
-    if !info.status.success() {
-        return Err("无法获取微软的发行版列表".into());
-    }
-    let info = String::from_utf8_lossy(&info.stdout);
+    // The proxy is meant for the environment, but usually listens on Windows.
+    let proxy_args: Vec<&str> = match &plan.proxy {
+        Some(p) => vec!["--proxy", p],
+        None => vec![],
+    };
+    let fetch_info = |proxy: &[&str]| {
+        let out = Command::new("curl.exe")
+            .args(["-fsSL", "--connect-timeout", "15", "--max-time", "60"])
+            .args(proxy)
+            .arg(distro::DISTRIBUTION_INFO_URL)
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        out.status.success().then_some(text)
+    };
+    let info = fetch_info(&proxy_args)
+        .or_else(|| plan.proxy.as_ref().and_then(|_| fetch_info(&[])))
+        .ok_or("无法获取微软的发行版列表")?;
     let image = distro::find_image(&info, &plan.distro)
         .ok_or_else(|| format!("发行版列表中没有 {}", plan.distro))?;
-    let url = distro::mirror_url(&image.url, mirror)
-        .ok_or_else(|| format!("{} 没有可用的国内镜像", plan.distro))?;
-    let name = url.rsplit('/').next().unwrap_or("distro.wsl").to_owned();
-    let dir = data_dir().join("downloads");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(&name);
-    let verified =
-        |f: &Path| distro::sha256_file(f).is_ok_and(|h| h.eq_ignore_ascii_case(&image.sha256));
 
-    if !(file.is_file() && verified(&file)) {
-        on_event(Event::Note(format!("从{}下载 {name}", mirror.label())));
-        let ok = Command::new("curl.exe")
-            .args(["-fL", "--retry", "3", "--progress-bar", "-o"])
-            .arg(&file)
-            .arg(&url)
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            let _ = std::fs::remove_file(&file);
-            return Err("下载失败".into());
-        }
-        if !verified(&file) {
-            let _ = std::fs::remove_file(&file);
-            return Err("文件校验（SHA-256）不一致".into());
+    // Mirrors are tried directly first, then, like the official address,
+    // through the proxy. A partial download carries over between sources.
+    let mut sources = Vec::new();
+    if let Some(mirror) = plan.mirror
+        && let Some(url) = distro::mirror_url(&image.url, mirror)
+    {
+        sources.push((url.clone(), mirror.label().to_owned(), vec![]));
+        if plan.proxy.is_some() {
+            let label = format!("{}（经代理）", mirror.label());
+            sources.push((url, label, proxy_args.clone()));
         }
     }
+    sources.push((image.url.clone(), "官方地址".to_owned(), proxy_args));
+
+    let name = image.url.rsplit('/').next().unwrap_or("distro.wsl");
+    let dir = data_dir().join("downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(name);
+    let mut result = Err(String::new());
+    for (url, label, proxy) in &sources {
+        on_event(Event::Note(format!("从{label}下载 {name}")));
+        result = distro::download(
+            &file,
+            &image.sha256,
+            |part| {
+                Command::new("curl.exe")
+                    .args(["-fL", "--progress-bar", "--connect-timeout", "20"])
+                    // Give up on a stalled connection so it can be resumed.
+                    .args(["--speed-limit", "1024", "--speed-time", "30"])
+                    .args(["-C", "-"])
+                    .args(proxy)
+                    .arg("-o")
+                    .arg(part)
+                    .arg(url)
+                    .status()
+                    .ok()
+                    .map(|s| s.code().unwrap_or(-1))
+            },
+            |n| {
+                on_event(Event::Note("下载中断，接着已下载的部分继续".into()));
+                std::thread::sleep(std::time::Duration::from_secs(u64::from(n.min(5)) * 2));
+            },
+        );
+        match &result {
+            Ok(()) => break,
+            Err(reason) => on_event(Event::Note(format!("从{label}下载失败：{reason}"))),
+        }
+    }
+    result?;
+
     on_event(Event::Note("SHA-256 校验通过，开始安装".into()));
     let args: Vec<String> = vec![
         "--install".into(),
@@ -1427,8 +1494,7 @@ fn install_from_mirror(
         plan.location.display().to_string(),
         "--no-launch".into(),
     ];
-    let ok = wsl::run_inherited(&args).is_ok_and(|s| s.success());
-    if ok {
+    if wsl::run_inherited(&args).is_ok_and(|s| s.success()) {
         let _ = std::fs::remove_file(&file);
         Ok(())
     } else {
@@ -1481,14 +1547,12 @@ pub fn execute(plan: &Plan, mut on_event: impl FnMut(Event<'_>)) -> Result<(), E
         on_event(Event::Start { index, total, step });
         let args = match &step.action {
             Action::Wsl(args) => args.clone(),
-            Action::CreateInstance { args, mirror } => {
-                if let Some(m) = mirror {
-                    match install_from_mirror(plan, *m, &mut on_event) {
-                        Ok(()) => continue,
-                        Err(reason) => on_event(Event::Note(format!(
-                            "没有从镜像安装（{reason}），改用 wsl --install 从官方地址下载"
-                        ))),
-                    }
+            Action::CreateInstance(args) => {
+                match install_from_image(plan, &mut on_event) {
+                    Ok(()) => continue,
+                    Err(reason) => on_event(Event::Note(format!(
+                        "{reason}。改用 wsl --install 下载安装"
+                    ))),
                 }
                 args.clone()
             }
@@ -1630,7 +1694,7 @@ verified_at: 2026-12-02
             panic!("mirror step should be a shell step");
         };
         assert!(script.contains("mv -f \"$f.wslagent-orig\" \"$f\""));
-        assert!(script.contains(&format!("rm -f {MIRROR_PROFILE}")));
+        assert!(script.contains(&format!("rm -f {MIRROR_PROFILE} {DNF_OVERRIDE}")));
 
         let mut node = recipe("beta", "jq");
         node.requires.runtime.insert("node".into(), ">=20".into());
@@ -1648,6 +1712,9 @@ verified_at: 2026-12-02
         };
         assert!(script.contains("#https://mirrors.tuna.tsinghua.edu.cn/ubuntu\\2/#g"));
         assert!(script.contains(&format!("cat > {MIRROR_PROFILE}")));
+        assert!(script.contains("0000debian.sources"));
+        assert!(script.contains("baseurl=https://mirrors.tuna.tsinghua.edu.cn/fedora/"));
+        assert!(script.contains("tsinghua.edu.cn/archlinux/$repo/os/$arch"));
         assert!(script.contains("UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple"));
         let Action::Shell { script, .. } = &p.steps[at("安装 Node.js（≥ 20）")].action else {
             panic!();
@@ -1667,12 +1734,17 @@ verified_at: 2026-12-02
             ..opts()
         };
         let p = plan(&[&a], &tuna, false).unwrap();
-        let Action::CreateInstance { args, mirror } = &p.steps[0].action else {
+        let Action::CreateInstance(args) = &p.steps[0].action else {
             panic!("expected CreateInstance, got {:?}", p.steps[0].action);
         };
-        assert_eq!(*mirror, Some(Mirror::Tuna));
         assert_eq!(args[..2], ["--install", "Ubuntu-24.04"]);
         assert!(p.steps[0].display.contains("清华大学 TUNA 镜像"));
+        let proxied = Options {
+            proxy: Some("http://127.0.0.1:10808".into()),
+            ..opts()
+        };
+        let p = plan(&[&a], &proxied, false).unwrap();
+        assert!(matches!(p.steps[0].action, Action::CreateInstance(_)));
         let p = plan(&[&a], &opts(), false).unwrap();
         assert!(matches!(p.steps[0].action, Action::Wsl(_)));
     }

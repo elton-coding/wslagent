@@ -128,6 +128,14 @@ pub fn start_menu_dir() -> Option<PathBuf> {
     })
 }
 
+/// WSL gives every instance its own Start menu folder and leaves it behind,
+/// empty, when the instance is unregistered. Only ever removes an empty folder.
+pub fn cleanup_instance_folder(instance: &str) {
+    if let Some(programs) = start_menu_dir().as_deref().and_then(Path::parent) {
+        let _ = std::fs::remove_dir(programs.join(instance));
+    }
+}
+
 /// Characters Windows does not allow in file names.
 fn file_name(name: &str) -> String {
     name.chars()
