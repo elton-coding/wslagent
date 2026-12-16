@@ -1,13 +1,13 @@
 # 更新日志
 
-## 未发布
+## v0.2.1
 
 ### 新功能
 
-- **`wslagent test-script <id>`**：把某个 Agent 的安装计划生成一个独立的 bash 脚本，在全新的 Linux（临时 WSL 实例或容器）中以 root 运行。脚本会安装、验证、`uninstall --purge`，再检查是否卸载干净。供配方贡献者使用。
-- **配方每日自动验证**：GitHub Actions 每天在 Ubuntu 24.04、Debian 13、Fedora、Arch 容器里对所有配方跑一遍上面的测试，Agent 改了安装方式能第一时间发现。
 - **Debian、Fedora、Arch Linux 环境**：新建环境时用 `--distro Debian`、`--distro FedoraLinux-45`、`--distro archlinux` 选择，三者都在真实 WSL 中测试过安装、启动和卸载。
 - **更多国内镜像**：`--mirror` 现在也覆盖 Fedora 和 Arch 的系统镜像、dnf（Fedora）和 pacman（Arch）软件源，以及 pip 和 uv（Aider 的安装器）用的 PyPI。
+- **`wslagent test-script <id>`**：把某个 Agent 的安装计划生成一个独立的 bash 脚本，在全新的 Linux（临时 WSL 实例或容器）中以 root 运行。脚本会安装、验证、`uninstall --purge`，再检查是否卸载干净。供配方贡献者使用。
+- **配方每日自动验证**：GitHub Actions 每天在 Ubuntu 24.04、Debian 13、Fedora、Arch 容器里对所有配方跑一遍上面的测试，Agent 改了安装方式能第一时间发现。
 
 ### 改进
 

@@ -9,4 +9,4 @@ repository.workspace = true
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 serde_json = "1.0.154"
-wslagent-core = { version = "0.2.0", path = "../core" }
+wslagent-core = { version = "0.2.1", path = "../core" }
